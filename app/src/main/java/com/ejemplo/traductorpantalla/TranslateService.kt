@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.hardware.display.DisplayManager
@@ -192,11 +193,14 @@ class TranslateService : Service() {
                 if (bmp == null) { toast("No pude capturar la pantalla"); return@launch }
                 b.text = "…"
                 val blocks = recognizer!!.process(InputImage.fromBitmap(bmp, 0)).await().textBlocks
-                bmp.recycle()
                 val results = blocks.mapNotNull { block ->
                     val box = block.boundingBox ?: return@mapNotNull null
-                    translate(block.text)?.let { box to it }
+                    // Traducir el globo entero como una frase, no línea por línea.
+                    val original = block.text.replace('\n', ' ')
+                    val translated = translate(original) ?: return@mapNotNull null
+                    letter(bmp, box, translated.matchCase(original), block.lines.size)
                 }
+                bmp.recycle()
                 if (results.isEmpty()) toast("No encontré texto para traducir") else showResults(results)
             } catch (e: Exception) {
                 toast("Error: ${e.message}")
@@ -222,9 +226,29 @@ class TranslateService : Service() {
 
     private val announced = mutableSetOf<String>()
 
-    private fun showResults(items: List<Pair<Rect, String>>) {
+    // Letra de cómic que descarga la compilación en GitHub; si falta, una condensada en negrita.
+    private val comicFont by lazy {
+        try { Typeface.createFromAsset(assets, "comic.ttf") } catch (e: RuntimeException) { Typeface.create("sans-serif-condensed", Typeface.BOLD) }
+    }
+
+    private fun String.matchCase(original: String): String {
+        val letters = original.filter { it.isLetter() }
+        return if (letters.isNotEmpty() && letters.count { it.isUpperCase() } * 2 > letters.length) uppercase(Locale.getDefault()) else this
+    }
+
+    /** Recorta la zona del texto, le borra las letras originales y arma lo que se va a dibujar encima. */
+    private fun letter(bmp: Bitmap, box: Rect, text: String, lines: Int): ResultView.Item? {
+        val r = Rect(box).apply { inset(-2, -2) } // margen para el borde suavizado de las letras
+        if (!r.intersect(0, 0, bmp.width, bmp.height) || r.width() < 3 || r.height() < 3) return null
+        val px = IntArray(r.width() * r.height())
+        bmp.getPixels(px, 0, r.width(), r.left, r.top, r.width(), r.height())
+        val color = eraseText(px, r.width(), r.height())
+        return ResultView.Item(r, Bitmap.createBitmap(px, r.width(), r.height(), Bitmap.Config.ARGB_8888), text, color, lines)
+    }
+
+    private fun showResults(items: List<ResultView.Item>) {
         bubble?.visibility = View.GONE
-        val v = ResultView(this, items)
+        val v = ResultView(this, items, comicFont)
         v.setOnClickListener { closeResults() }
         val lp = overlayParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
@@ -238,7 +262,7 @@ class TranslateService : Service() {
     }
 
     private fun closeResults() {
-        resultView?.let { wm.removeView(it) }
+        resultView?.let { wm.removeView(it); (it as ResultView).recycle() }
         resultView = null
         bubble?.visibility = View.VISIBLE
     }
@@ -257,7 +281,7 @@ class TranslateService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
-        resultView?.let { wm.removeView(it) }
+        resultView?.let { wm.removeView(it); (it as ResultView).recycle() }
         bubble?.let { wm.removeView(it) }
         virtualDisplay?.release()
         latest?.close()

@@ -7,7 +7,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
-      - run: chmod +x gradlew && ./gradlew assembleDebug
+      - name: Letra de cómic (Comic Neue, licencia OFL)
+        run: mkdir -p app/src/main/assets && curl -fsSL -o app/src/main/assets/comic.ttf https://github.com/google/fonts/raw/main/ofl/comicneue/ComicNeue-Bold.ttf
+      - run: chmod +x gradlew && ./gradlew testDebugUnitTest assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: TraductorPantalla-apk
