@@ -38,6 +38,9 @@ import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +57,7 @@ class TranslateService : Service() {
     companion object {
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
+        const val EXTRA_SCRIPT = "script" // "latin", "ja" o "ko"
         private const val ACTION_STOP = "stop"
         private const val CHANNEL = "traductor"
     }
@@ -69,8 +73,7 @@ class TranslateService : Service() {
     private var resultView: View? = null
     private var busy = false
 
-    // shortcut: solo alfabeto latino; para chino/japonés/coreano agregar los recognizers de ML Kit de esos idiomas.
-    private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    private var recognizer: TextRecognizer? = null
     private val langId = LanguageIdentification.getClient()
     private val translators = mutableMapOf<String, Translator>()
     // Traduce al idioma del celular (español si no está soportado).
@@ -89,6 +92,14 @@ class TranslateService : Service() {
             .getMediaProjection(intent.getIntExtra(EXTRA_CODE, 0), data)
             .apply { registerCallback(object : MediaProjection.Callback() { override fun onStop() = stopSelf() }, main) }
 
+        // Los lectores de japonés y coreano también leen alfabeto latino.
+        recognizer = TextRecognition.getClient(
+            when (intent.getStringExtra(EXTRA_SCRIPT)) {
+                "ja" -> JapaneseTextRecognizerOptions.Builder().build()
+                "ko" -> KoreanTextRecognizerOptions.Builder().build()
+                else -> TextRecognizerOptions.DEFAULT_OPTIONS
+            }
+        )
         wm = getSystemService(WindowManager::class.java)
         startCapture()
         showBubble()
@@ -180,7 +191,7 @@ class TranslateService : Service() {
                 b.visibility = View.VISIBLE
                 if (bmp == null) { toast("No pude capturar la pantalla"); return@launch }
                 b.text = "…"
-                val blocks = recognizer.process(InputImage.fromBitmap(bmp, 0)).await().textBlocks
+                val blocks = recognizer!!.process(InputImage.fromBitmap(bmp, 0)).await().textBlocks
                 bmp.recycle()
                 val results = blocks.mapNotNull { block ->
                     val box = block.boundingBox ?: return@mapNotNull null
@@ -252,7 +263,7 @@ class TranslateService : Service() {
         latest?.close()
         reader?.close()
         projection?.stop()
-        recognizer.close()
+        recognizer?.close()
         langId.close()
         translators.values.forEach { it.close() }
         super.onDestroy()

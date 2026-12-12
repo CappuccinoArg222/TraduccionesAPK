@@ -17,6 +17,6 @@ Traduce al idioma del celular (o a español). Todo corre en el teléfono; solo u
 la primera vez que encuentra cada idioma, para descargar su modelo (~30 MB).
 
 ## Limitaciones
-- Reconoce alfabeto latino (inglés, francés, portugués, alemán, etc.). Chino/japonés/coreano requieren agregar otro reconocedor de ML Kit.
+- Al iniciar elegís qué texto leer: alfabeto latino, japonés o coreano. Para cambiar, detené y volvé a iniciar. Chino no está incluido.
 - Si girás la pantalla, detenelo y volvé a iniciarlo.
 - Las apps protegidas (bancos, Netflix) se capturan en negro, y no hay traducción ahí.
