@@ -43,7 +43,7 @@ class TextPrepTest {
     fun pasaMayusculasDeComicATextoNormal() {
         assertEquals("Lady ganyu, could you please look over these documents?",
             prepareForTranslation("LADY GANYU,\nCOULD YOU\nPLEASE LOOOK\nOVER THESE\nDOCUMENTS?"))
-        assertEquals("Umm... since everyone is gone. I think", prepareForTranslation("UMM... SINCE\nEVERYONE IS\nGONE. I THINK"))
+        assertEquals("Umm... Since everyone is gone. I think", prepareForTranslation("UMM... SINCE\nEVERYONE IS\nGONE. I THINK"))
         assertEquals("Ganyu-sama", prepareForTranslation("GANYU-\nSAMA"))
     }
 }
