@@ -123,6 +123,7 @@ class TranslateService : Service() {
         wm = getSystemService(WindowManager::class.java)
         startCapture()
         showBubble()
+        scope.launch { warmUp(intent.getStringExtra(EXTRA_SCRIPT)) }
         return START_NOT_STICKY
     }
 
@@ -266,12 +267,12 @@ class TranslateService : Service() {
         var refPendingSince = 0L       // > 0: se acaba de dibujar; tomar la referencia en 200 ms
         var job: Job? = null
         while (true) {
-            delay(250)
+            delay(120)
             val img = latest ?: continue
             val sig = img.signature()
             val now = SystemClock.uptimeMillis()
             if (translatedFor != null) {
-                if (refPendingSince > 0) { if (now - refPendingSince > 200) { ref = sig; refPendingSince = 0 }; continue }
+                if (refPendingSince > 0) { if (now - refPendingSince > 150) { ref = sig; refPendingSince = 0 }; continue }
                 if (ref != null && !screenChanged(sig, ref)) continue
                 // El contenido cambió (scroll, otra página): cortar lo que se estaba traduciendo y sacar lo viejo.
                 job?.cancel()
@@ -281,8 +282,8 @@ class TranslateService : Service() {
                 continue
             }
             if (lastSig == null || screenChanged(sig, lastSig)) { lastSig = sig; stableSince = now; continue }
-            if (now - stableSince < 300) continue
-            // Quieta 300 ms y sin traducción encima: traducir. El bucle sigue vigilando mientras tanto.
+            if (now - stableSince < 200) continue
+            // Quieta 200 ms y sin traducción encima: traducir. El bucle sigue vigilando mientras tanto.
             val bmp = img.toBitmap()
             translatedFor = sig
             ref = sig
@@ -301,6 +302,31 @@ class TranslateService : Service() {
     }
 
     private var translatedFor: IntArray? = null
+
+    /**
+     * Al iniciar: descarga el paquete de idioma (una sola vez, ~30 MB) y hace una pasada de prueba
+     * del lector y del traductor, así la primera traducción real ya sale instantánea.
+     */
+    private suspend fun warmUp(script: String?) {
+        try {
+            val src = when (script) { "ja" -> TranslateLanguage.JAPANESE; "ko" -> TranslateLanguage.KOREAN; else -> TranslateLanguage.ENGLISH }
+            val blank = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+            recognizer!!.process(InputImage.fromBitmap(blank, 0)).await()
+            blank.recycle()
+            if (src == target) return
+            val t = translator(src)
+            if (announced.add(src)) toast("Descargando paquete de idioma (solo la primera vez)…")
+            t.downloadModelIfNeeded().await()
+            t.translate("Hello").await()
+            toast("Traductor listo ✓")
+        } catch (e: Exception) {
+            toastOnce("No pude preparar el idioma: ${e.message}")
+        }
+    }
+
+    private fun translator(src: String) = translators.getOrPut(src) {
+        Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(target).build())
+    }
 
     /** Muestra de la pantalla en una grilla chica de grises, para notar cambios sin procesar la imagen entera. */
     private fun Image.signature(): IntArray {
@@ -437,7 +463,11 @@ class TranslateService : Service() {
                 }
             })
         // shortcut: los nombres de modelos de Google cambian seguido; se prueba en orden y se recuerda el que anduvo.
-        val models = listOfNotNull(geminiModel) + listOf("gemini-flash-latest", "gemini-3.5-flash", "gemini-2.5-flash")
+        val models = listOfNotNull(geminiModel) + listOf(
+            // Primero los "lite" (los más rápidos de Google); si no existen, los normales.
+            "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite",
+            "gemini-flash-latest", "gemini-3.5-flash", "gemini-2.5-flash"
+        )
         var last: Exception? = null
         for (model in models.distinct()) {
             try {
@@ -492,10 +522,8 @@ class TranslateService : Service() {
         // shortcut: si no reconoce el idioma asume inglés; elegir el idioma a mano si eso falla seguido.
         val src = TranslateLanguage.fromLanguageTag(langId.identifyLanguage(pageText).await()) ?: TranslateLanguage.ENGLISH
         if (src == target) return@coroutineScope null
-        val t = translators.getOrPut(src) {
-            Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(target).build())
-        }
-        if (announced.add(src)) toast("Preparando idioma \"$src\" (la primera vez descarga ~30 MB)…")
+        val t = translator(src)
+        if (announced.add(src)) toast("Descargando paquete de idioma (solo la primera vez)…")
         t.downloadModelIfNeeded().await()
         texts.map { async { t.translate(it).await() } }.awaitAll()
     }
