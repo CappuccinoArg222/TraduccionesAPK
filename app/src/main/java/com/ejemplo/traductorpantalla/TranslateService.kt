@@ -55,7 +55,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.abs
 
 class TranslateService : Service() {
@@ -64,6 +69,8 @@ class TranslateService : Service() {
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
         const val EXTRA_SCRIPT = "script" // "latin", "ja" o "ko"
+        const val PREFS = "ajustes"
+        const val KEY_GOOGLE = "google_key"
         private const val ACTION_STOP = "stop"
         private const val CHANNEL = "traductor"
     }
@@ -212,34 +219,71 @@ class TranslateService : Service() {
     }
 
     /** Junta los pedazos de cada globo, detecta el idioma una sola vez y traduce todos los globos a la vez. */
+    /** Junta los pedazos de cada globo, traduce todos los globos de una vez y les borra el texto original. */
     private suspend fun translateBlocks(bmp: Bitmap, blocks: List<Text.TextBlock>): List<ResultView.Item> = coroutineScope {
         if (blocks.isEmpty()) return@coroutineScope emptyList()
-        val groups = groupBubbles(
+        val bubbles = groupBubbles(
             blocks.map { val r = it.boundingBox!!; intArrayOf(r.left, r.top, r.right, r.bottom) },
             IntArray(blocks.size) { blocks[it].boundingBox!!.height() / blocks[it].lines.size.coerceAtLeast(1) }
-        )
+        ).map { g -> g.map { blocks[it] } }
+        val originals = bubbles.map { parts -> parts.joinToString("\n") { it.text } }
+        val prepared = originals.map(::prepareForTranslation)
+
+        val key = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GOOGLE, "").orEmpty().trim()
+        val translated = (if (key.isEmpty()) null else try {
+            googleTranslate(key, prepared)
+        } catch (e: Exception) {
+            toast("Google falló (${e.message}); uso el traductor del celular")
+            null
+        }) ?: offlineTranslate(blocks, prepared) ?: return@coroutineScope emptyList()
+
+        bubbles.indices.filter { !translated[it].equals(prepared[it], ignoreCase = true) }.map { i ->
+            async(Dispatchers.Default) {
+                val parts = bubbles[i]
+                val box = Rect(parts[0].boundingBox).apply { parts.forEach { union(it.boundingBox!!) } }
+                letter(bmp, box, translated[i].matchCase(originals[i]), parts.sumOf { it.lines.size })
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    /** Google Cloud Translation: todos los globos en un solo pedido; Google detecta el idioma solo. */
+    private suspend fun googleTranslate(key: String, texts: List<String>): List<String> = withContext(Dispatchers.IO) {
+        val c = URL("https://translation.googleapis.com/language/translate/v2").openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.connectTimeout = 10_000
+            c.readTimeout = 15_000
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            c.setRequestProperty("X-Goog-Api-Key", key)
+            val body = JSONObject().put("q", JSONArray(texts)).put("target", target).put("format", "text")
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            val ok = c.responseCode in 200..299
+            val reply = (if (ok) c.inputStream else c.errorStream).bufferedReader().use { it.readText() }
+            if (!ok) {
+                val msg = runCatching { JSONObject(reply).getJSONObject("error").getString("message") }.getOrDefault("error ${c.responseCode}")
+                throw IOException(msg)
+            }
+            val arr = JSONObject(reply).getJSONObject("data").getJSONArray("translations")
+            List(arr.length()) { arr.getJSONObject(it).getString("translatedText") }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** Traductor del celular (ML Kit). Devuelve null si el texto ya está en el idioma del celular. */
+    private suspend fun offlineTranslate(blocks: List<Text.TextBlock>, texts: List<String>): List<String>? = coroutineScope {
         // Con todo el texto de la pantalla junto el idioma se detecta bien, incluso en globos de 1 o 2 palabras.
         val pageText = blocks.joinToString(" ") { it.text }.take(2000)
         // shortcut: si no reconoce el idioma asume inglés; elegir el idioma a mano si eso falla seguido.
         val src = TranslateLanguage.fromLanguageTag(langId.identifyLanguage(pageText).await()) ?: TranslateLanguage.ENGLISH
-        if (src == target) return@coroutineScope emptyList()
+        if (src == target) return@coroutineScope null
         val t = translators.getOrPut(src) {
             Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(target).build())
         }
         if (announced.add(src)) toast("Preparando idioma \"$src\" (la primera vez descarga ~30 MB)…")
         t.downloadModelIfNeeded().await()
-
-        groups.map { g ->
-            async {
-                val parts = g.map { blocks[it] }
-                val original = parts.joinToString("\n") { it.text }
-                val translated = t.translate(prepareForTranslation(original)).await()
-                val box = Rect(parts[0].boundingBox).apply { parts.forEach { union(it.boundingBox!!) } }
-                withContext(Dispatchers.Default) {
-                    letter(bmp, box, translated.matchCase(original), parts.sumOf { it.lines.size })
-                }
-            }
-        }.awaitAll().filterNotNull()
+        texts.map { async { t.translate(it).await() } }.awaitAll()
     }
 
     private val announced = mutableSetOf<String>()

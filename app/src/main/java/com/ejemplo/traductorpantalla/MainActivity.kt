@@ -6,7 +6,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -18,6 +20,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 class MainActivity : ComponentActivity() {
 
     private var script = "latin"
+    private lateinit var googleKey: EditText
 
     private val capture = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val data = r.data
@@ -54,6 +57,16 @@ class MainActivity : ComponentActivity() {
                     })
                 }
             })
+            addView(TextView(this@MainActivity).apply {
+                text = "\nClave de Google Cloud Translation (opcional, traduce mejor). Sin clave usa el traductor del celular:"
+                textSize = 16f
+            })
+            googleKey = EditText(this@MainActivity).apply {
+                hint = "Pegá tu clave acá"
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                setText(getSharedPreferences(TranslateService.PREFS, MODE_PRIVATE).getString(TranslateService.KEY_GOOGLE, ""))
+            }
+            addView(googleKey)
             addView(Button(this@MainActivity).apply {
                 text = "Iniciar traductor"
                 setOnClickListener { start() }
@@ -62,6 +75,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun start() {
+        getSharedPreferences(TranslateService.PREFS, MODE_PRIVATE).edit()
+            .putString(TranslateService.KEY_GOOGLE, googleKey.text.toString().trim()).apply()
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Activá \"Mostrar sobre otras apps\" y volvé", Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
