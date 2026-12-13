@@ -64,3 +64,39 @@ fun eraseText(px: IntArray, w: Int, h: Int): Int {
     }
     return textColor
 }
+
+/**
+ * Junta los bloques de texto que pertenecen al mismo globo: se superponen en horizontal y
+ * están separados en vertical por menos de una línea. boxes = [left, top, right, bottom].
+ * Devuelve grupos de índices, cada uno ordenado de arriba hacia abajo.
+ */
+fun groupBubbles(boxes: List<IntArray>, lineHeights: IntArray): List<List<Int>> {
+    val parent = IntArray(boxes.size) { it }
+    fun root(i: Int): Int { var r = i; while (parent[r] != r) r = parent[r]; return r }
+    for (i in boxes.indices) for (j in i + 1 until boxes.size) {
+        val a = boxes[i]; val b = boxes[j]
+        val overlapX = a[0] < b[2] && b[0] < a[2]
+        val gapY = max(a[1], b[1]) - minOf(a[3], b[3])
+        if (overlapX && gapY <= minOf(lineHeights[i], lineHeights[j])) parent[root(i)] = root(j)
+    }
+    return boxes.indices.groupBy { root(it) }.values.map { g -> g.sortedBy { boxes[it][1] } }
+}
+
+private val hyphenBreak = Regex("-\\s*\\n\\s*")
+private val spaces = Regex("\\s+")
+private val stretched = Regex("(\\p{L})\\1{2,}")
+private val sentenceStart = Regex("(^|[.!?…]\\s+)(\\p{Ll})")
+private val pronounI = Regex("\\bi\\b")
+
+/**
+ * Prepara el texto de un globo para el traductor: une las líneas, acorta letras estiradas
+ * ("LOOOK" → "LOOK") y pasa las MAYÚSCULAS de cómic a minúsculas normales, que el traductor entiende mucho mejor.
+ */
+fun prepareForTranslation(text: String): String {
+    var t = text.replace(hyphenBreak, "-").replace(spaces, " ").trim().replace(stretched, "$1$1")
+    val letters = t.filter { it.isLetter() }
+    if (letters.any { it.isUpperCase() } && letters.none { it.isLowerCase() }) {
+        t = t.lowercase().replace(sentenceStart) { it.groupValues[1] + it.groupValues[2].uppercase() }.replace(pronounI, "I")
+    }
+    return t
+}

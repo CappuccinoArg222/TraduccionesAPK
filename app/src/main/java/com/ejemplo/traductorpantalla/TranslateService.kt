@@ -39,11 +39,16 @@ import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -187,19 +192,14 @@ class TranslateService : Service() {
         scope.launch {
             try {
                 b.visibility = View.INVISIBLE
-                delay(300) // esperar un cuadro sin la burbuja
+                delay(150) // esperar un cuadro sin la burbuja
                 val bmp = latest?.toBitmap()
                 b.visibility = View.VISIBLE
                 if (bmp == null) { toast("No pude capturar la pantalla"); return@launch }
                 b.text = "…"
                 val blocks = recognizer!!.process(InputImage.fromBitmap(bmp, 0)).await().textBlocks
-                val results = blocks.mapNotNull { block ->
-                    val box = block.boundingBox ?: return@mapNotNull null
-                    // Traducir el globo entero como una frase, no línea por línea.
-                    val original = block.text.replace('\n', ' ')
-                    val translated = translate(original) ?: return@mapNotNull null
-                    letter(bmp, box, translated.matchCase(original), block.lines.size)
-                }
+                    .filter { it.boundingBox != null && it.text.any(Char::isLetter) }
+                val results = translateBlocks(bmp, blocks)
                 bmp.recycle()
                 if (results.isEmpty()) toast("No encontré texto para traducir") else showResults(results)
             } catch (e: Exception) {
@@ -211,17 +211,35 @@ class TranslateService : Service() {
         }
     }
 
-    private suspend fun translate(text: String): String? {
-        // shortcut: textos muy cortos suelen dar "und" (idioma indeterminado) y se dejan sin traducir.
-        val tag = langId.identifyLanguage(text).await()
-        val src = TranslateLanguage.fromLanguageTag(tag) ?: return null
-        if (src == target) return null
+    /** Junta los pedazos de cada globo, detecta el idioma una sola vez y traduce todos los globos a la vez. */
+    private suspend fun translateBlocks(bmp: Bitmap, blocks: List<Text.TextBlock>): List<ResultView.Item> = coroutineScope {
+        if (blocks.isEmpty()) return@coroutineScope emptyList()
+        val groups = groupBubbles(
+            blocks.map { val r = it.boundingBox!!; intArrayOf(r.left, r.top, r.right, r.bottom) },
+            IntArray(blocks.size) { blocks[it].boundingBox!!.height() / blocks[it].lines.size.coerceAtLeast(1) }
+        )
+        // Con todo el texto de la pantalla junto el idioma se detecta bien, incluso en globos de 1 o 2 palabras.
+        val pageText = blocks.joinToString(" ") { it.text }.take(2000)
+        // shortcut: si no reconoce el idioma asume inglés; elegir el idioma a mano si eso falla seguido.
+        val src = TranslateLanguage.fromLanguageTag(langId.identifyLanguage(pageText).await()) ?: TranslateLanguage.ENGLISH
+        if (src == target) return@coroutineScope emptyList()
         val t = translators.getOrPut(src) {
             Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(target).build())
         }
         if (announced.add(src)) toast("Preparando idioma \"$src\" (la primera vez descarga ~30 MB)…")
         t.downloadModelIfNeeded().await()
-        return t.translate(text).await()
+
+        groups.map { g ->
+            async {
+                val parts = g.map { blocks[it] }
+                val original = parts.joinToString("\n") { it.text }
+                val translated = t.translate(prepareForTranslation(original)).await()
+                val box = Rect(parts[0].boundingBox).apply { parts.forEach { union(it.boundingBox!!) } }
+                withContext(Dispatchers.Default) {
+                    letter(bmp, box, translated.matchCase(original), parts.sumOf { it.lines.size })
+                }
+            }
+        }.awaitAll().filterNotNull()
     }
 
     private val announced = mutableSetOf<String>()

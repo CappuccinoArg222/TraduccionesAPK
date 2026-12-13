@@ -27,3 +27,23 @@ class LetteringTest {
         assertTrue(px.all { it == red })
     }
 }
+
+class TextPrepTest {
+    @Test
+    fun juntaPiezasDelMismoGloboYSeparaGlobosVecinos() {
+        val boxes = listOf(
+            intArrayOf(760, 790, 830, 810), // "AH, OF"
+            intArrayOf(770, 815, 820, 835), // "COURSE."
+            intArrayOf(860, 610, 1000, 760), // otro globo al lado
+        )
+        assertEquals(setOf(listOf(0, 1), listOf(2)), groupBubbles(boxes, intArrayOf(20, 20, 25)).toSet())
+    }
+
+    @Test
+    fun pasaMayusculasDeComicATextoNormal() {
+        assertEquals("Lady ganyu, could you please look over these documents?",
+            prepareForTranslation("LADY GANYU,\nCOULD YOU\nPLEASE LOOOK\nOVER THESE\nDOCUMENTS?"))
+        assertEquals("Umm... since everyone is gone. I think", prepareForTranslation("UMM... SINCE\nEVERYONE IS\nGONE. I THINK"))
+        assertEquals("Ganyu-sama", prepareForTranslation("GANYU-\nSAMA"))
+    }
+}
