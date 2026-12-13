@@ -47,3 +47,30 @@ class TextPrepTest {
         assertEquals("Ganyu-sama", prepareForTranslation("GANYU-\nSAMA"))
     }
 }
+
+class JapaneseTest {
+    @Test
+    fun juntaColumnasVerticalesDelMismoGlobo() {
+        val boxes = listOf(
+            intArrayOf(100, 100, 120, 300), // columna derecha
+            intArrayOf(75, 100, 95, 260),   // columna izquierda, pegada
+            intArrayOf(300, 100, 320, 300), // otro globo lejos
+        )
+        assertEquals(setOf(setOf(0, 1), setOf(2)), groupBubbles(boxes, intArrayOf(20, 20, 20)).map { it.toSet() }.toSet())
+    }
+
+    @Test
+    fun uneLineasJaponesasSinEspacios() {
+        assertEquals("怪我をして倒れていたので運んだ", prepareForTranslation("怪我をして\n倒れていたので\n運んだ"))
+    }
+
+    @Test
+    fun agrandaLaZonaHastaElBordeDelGlobo() {
+        val w = 100; val h = 100
+        val white = 0xFFFFFFFF.toInt(); val black = 0xFF000000.toInt()
+        val px = IntArray(w * h) { white }
+        for (y in 0 until h) { px[y * w + 10] = black; px[y * w + 90] = black } // bordes del globo
+        val area = bubbleArea(px, w, h, intArrayOf(45, 20, 55, 80), white)
+        assertEquals(listOf(15, 9, 85, 91), area.toList()) // arriba y abajo crece como mucho 1/4 del alto
+    }
+}

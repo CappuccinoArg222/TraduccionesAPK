@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
                 }
             })
             addView(TextView(this@MainActivity).apply {
-                text = "\nClave de Google Cloud Translation (opcional, traduce mejor). Sin clave usa el traductor del celular:"
+                text = "\nClave de Google (opcional, traduce mucho mejor con Gemini). Se saca gratis en aistudio.google.com. Sin clave usa el traductor del celular:"
                 textSize = 16f
             })
             googleKey = EditText(this@MainActivity).apply {

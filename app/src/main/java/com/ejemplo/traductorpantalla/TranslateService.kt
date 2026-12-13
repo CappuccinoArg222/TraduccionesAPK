@@ -205,7 +205,6 @@ class TranslateService : Service() {
                 if (bmp == null) { toast("No pude capturar la pantalla"); return@launch }
                 b.text = "…"
                 val blocks = recognizer!!.process(InputImage.fromBitmap(bmp, 0)).await().textBlocks
-                    .filter { it.boundingBox != null && it.text.any(Char::isLetter) }
                 val results = translateBlocks(bmp, blocks)
                 bmp.recycle()
                 if (results.isEmpty()) toast("No encontré texto para traducir") else showResults(results)
@@ -219,56 +218,138 @@ class TranslateService : Service() {
     }
 
     /** Junta los pedazos de cada globo, detecta el idioma una sola vez y traduce todos los globos a la vez. */
-    /** Junta los pedazos de cada globo, traduce todos los globos de una vez y les borra el texto original. */
+    private class Bubble(val lines: List<Text.Line>, val vertical: Boolean, val box: Rect, val lineSize: Int) {
+        // Japonés vertical: columnas de derecha a izquierda. Horizontal: de arriba a abajo.
+        val text = lines.sortedBy { if (vertical) -it.boundingBox!!.right else it.boundingBox!!.top }.joinToString("\n") { it.text }
+    }
+
+    /** Junta los pedazos de cada globo, los traduce todos juntos y les borra el texto original. */
     private suspend fun translateBlocks(bmp: Bitmap, blocks: List<Text.TextBlock>): List<ResultView.Item> = coroutineScope {
-        if (blocks.isEmpty()) return@coroutineScope emptyList()
+        val lines = blocks.flatMap { it.lines }.filter { it.boundingBox != null && it.text.any(Char::isLetter) }
+        if (lines.isEmpty()) return@coroutineScope emptyList()
+        fun Rect.isVertical() = height() > width() * 1.5f
+        val boxes = lines.map { it.boundingBox!! }
         val bubbles = groupBubbles(
-            blocks.map { val r = it.boundingBox!!; intArrayOf(r.left, r.top, r.right, r.bottom) },
-            IntArray(blocks.size) { blocks[it].boundingBox!!.height() / blocks[it].lines.size.coerceAtLeast(1) }
-        ).map { g -> g.map { blocks[it] } }
-        val originals = bubbles.map { parts -> parts.joinToString("\n") { it.text } }
+            boxes.map { intArrayOf(it.left, it.top, it.right, it.bottom) },
+            IntArray(lines.size) { minOf(boxes[it].width(), boxes[it].height()) }
+        ).map { g ->
+            val ls = g.map { lines[it] }
+            val vertical = ls.count { it.boundingBox!!.isVertical() } * 2 > ls.size
+            val box = Rect(ls[0].boundingBox).apply { ls.forEach { union(it.boundingBox!!) } }
+            Bubble(ls, vertical, box, ls.map { minOf(it.boundingBox!!.width(), it.boundingBox!!.height()) }.sorted()[ls.size / 2])
+        }.let { all ->
+            // Orden de lectura para que Gemini entienda la escena: por franjas de arriba a abajo;
+            // dentro de cada franja, de derecha a izquierda en manga japonés.
+            val manga = all.count { it.vertical } * 2 > all.size
+            val band = bmp.height / 12
+            all.sortedWith(compareBy({ it.box.top / band }, { if (manga) -it.box.right else it.box.left }))
+        }
+        val originals = bubbles.map { it.text }
         val prepared = originals.map(::prepareForTranslation)
 
         val key = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GOOGLE, "").orEmpty().trim()
-        val translated = (if (key.isEmpty()) null else try {
-            googleTranslate(key, prepared)
-        } catch (e: Exception) {
-            toast("Google falló (${e.message}); uso el traductor del celular")
-            null
-        }) ?: offlineTranslate(blocks, prepared) ?: return@coroutineScope emptyList()
+        var translated: List<String>? = null
+        if (key.isNotEmpty()) {
+            translated = try { geminiTranslate(key, prepared) } catch (e: Exception) {
+                try { googleTranslate(key, prepared) } catch (e2: Exception) {
+                    toast("Google falló (${e.message}); uso el traductor del celular"); null
+                }
+            }
+        }
+        translated = translated ?: offlineTranslate(blocks, prepared) ?: return@coroutineScope emptyList()
 
-        bubbles.indices.filter { !translated[it].equals(prepared[it], ignoreCase = true) }.map { i ->
+        val screen = withContext(Dispatchers.Default) {
+            IntArray(bmp.width * bmp.height).also { bmp.getPixels(it, 0, bmp.width, 0, 0, bmp.width, bmp.height) }
+        }
+        bubbles.indices.filter { translated[it].isNotBlank() && !translated[it].equals(prepared[it], ignoreCase = true) }.map { i ->
             async(Dispatchers.Default) {
-                val parts = bubbles[i]
-                val box = Rect(parts[0].boundingBox).apply { parts.forEach { union(it.boundingBox!!) } }
-                letter(bmp, box, translated[i].matchCase(originals[i]), parts.sumOf { it.lines.size })
+                letter(bmp, screen, bubbles[i].box, translated[i].matchCase(originals[i]), bubbles[i].lineSize)
             }
         }.awaitAll().filterNotNull()
     }
 
-    /** Google Cloud Translation: todos los globos en un solo pedido; Google detecta el idioma solo. */
-    private suspend fun googleTranslate(key: String, texts: List<String>): List<String> = withContext(Dispatchers.IO) {
-        val c = URL("https://translation.googleapis.com/language/translate/v2").openConnection() as HttpURLConnection
+    private var geminiModel: String? = null
+
+    /**
+     * Gemini (IA de Google): recibe todos los globos de la página en orden de lectura y los traduce
+     * juntos, así quedan coherentes entre sí y puede adivinar lo que el lector de texto leyó mal.
+     */
+    private suspend fun geminiTranslate(key: String, texts: List<String>): List<String> = withContext(Dispatchers.IO) {
+        val language = Locale.forLanguageTag(target).getDisplayLanguage(Locale.ENGLISH)
+        val prompt = """
+            You are a professional manga/comic translator (scanlation quality).
+            Below is a JSON array with the text of every speech bubble and caption of ONE page, in reading order.
+            The text comes from OCR, so it may contain recognition errors, broken or missing characters, or bubbles split oddly.
+            Translate each element into natural, fluent, colloquial $language, the way a good fan translation would read.
+            Keep the whole page coherent: use the surrounding bubbles to understand the scene, who is speaking and the tone.
+            If an element is garbled or makes no sense, infer the most plausible meaning from the original and the context,
+            and write a translation that stays close to the original and fits with the rest. Never leave anything untranslated
+            and never answer with an explanation instead of a translation.
+            Keep character names. Translate interjections and sound effects into natural $language equivalents (e.g. "Mm…", "Ah…").
+            Keep each translation short enough to fit in the same bubble.
+            Return ONLY a JSON array of exactly ${texts.size} strings, one per input element, in the same order.
+
+            ${JSONArray(texts)}
+        """.trimIndent()
+        val body = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+            .put("generationConfig", JSONObject()
+                .put("temperature", 0.3)
+                .put("responseMimeType", "application/json")
+                .put("responseSchema", JSONObject().put("type", "ARRAY").put("items", JSONObject().put("type", "STRING"))))
+            .put("safetySettings", JSONArray().apply {
+                // Es una herramienta de traducción: no bloquear diálogos de ficción.
+                listOf("HARASSMENT", "HATE_SPEECH", "SEXUALLY_EXPLICIT", "DANGEROUS_CONTENT").forEach {
+                    put(JSONObject().put("category", "HARM_CATEGORY_$it").put("threshold", "BLOCK_NONE"))
+                }
+            })
+        // shortcut: los nombres de modelos de Google cambian seguido; se prueba en orden y se recuerda el que anduvo.
+        val models = listOfNotNull(geminiModel) + listOf("gemini-flash-latest", "gemini-3.5-flash", "gemini-2.5-flash")
+        var last: Exception? = null
+        for (model in models.distinct()) {
+            try {
+                val reply = postJson("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent", key, body)
+                val parts = JSONObject(reply).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+                val text = (0 until parts.length()).joinToString("") { parts.getJSONObject(it).optString("text") }
+                val arr = JSONArray(text.trim().removePrefix("```json").removeSuffix("```").trim())
+                if (arr.length() != texts.size) throw IOException("Gemini devolvió ${arr.length()} de ${texts.size} globos")
+                geminiModel = model
+                return@withContext List(arr.length()) { arr.getString(it) }
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw last ?: IOException("Gemini no respondió")
+    }
+
+    private fun postJson(url: String, key: String, body: JSONObject): String {
+        val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
             c.doOutput = true
             c.connectTimeout = 10_000
-            c.readTimeout = 15_000
+            c.readTimeout = 30_000
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             c.setRequestProperty("X-Goog-Api-Key", key)
-            val body = JSONObject().put("q", JSONArray(texts)).put("target", target).put("format", "text")
             c.outputStream.use { it.write(body.toString().toByteArray()) }
             val ok = c.responseCode in 200..299
-            val reply = (if (ok) c.inputStream else c.errorStream).bufferedReader().use { it.readText() }
+            val reply = (if (ok) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (!ok) {
                 val msg = runCatching { JSONObject(reply).getJSONObject("error").getString("message") }.getOrDefault("error ${c.responseCode}")
                 throw IOException(msg)
             }
-            val arr = JSONObject(reply).getJSONObject("data").getJSONArray("translations")
-            List(arr.length()) { arr.getJSONObject(it).getString("translatedText") }
+            return reply
         } finally {
             c.disconnect()
         }
+    }
+
+    /** Google Cloud Translation (respaldo si la clave no tiene Gemini): todos los globos en un solo pedido. */
+    private suspend fun googleTranslate(key: String, texts: List<String>): List<String> = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("q", JSONArray(texts)).put("target", target).put("format", "text")
+        val arr = JSONObject(postJson("https://translation.googleapis.com/language/translate/v2", key, body))
+            .getJSONObject("data").getJSONArray("translations")
+        List(arr.length()) { arr.getJSONObject(it).getString("translatedText") }
     }
 
     /** Traductor del celular (ML Kit). Devuelve null si el texto ya está en el idioma del celular. */
@@ -299,13 +380,18 @@ class TranslateService : Service() {
     }
 
     /** Recorta la zona del texto, le borra las letras originales y arma lo que se va a dibujar encima. */
-    private fun letter(bmp: Bitmap, box: Rect, text: String, lines: Int): ResultView.Item? {
+    private fun letter(bmp: Bitmap, screen: IntArray, box: Rect, text: String, lineSize: Int): ResultView.Item? {
         val r = Rect(box).apply { inset(-2, -2) } // margen para el borde suavizado de las letras
         if (!r.intersect(0, 0, bmp.width, bmp.height) || r.width() < 3 || r.height() < 3) return null
         val px = IntArray(r.width() * r.height())
         bmp.getPixels(px, 0, r.width(), r.left, r.top, r.width(), r.height())
+        val bg = borderColor(px, r.width(), r.height())
         val color = eraseText(px, r.width(), r.height())
-        return ResultView.Item(r, Bitmap.createBitmap(px, r.width(), r.height(), Bitmap.Config.ARGB_8888), text, color, lines)
+        val a = bubbleArea(screen, bmp.width, bmp.height, intArrayOf(r.left, r.top, r.right, r.bottom), bg)
+        return ResultView.Item(
+            r, Rect(a[0], a[1], a[2], a[3]),
+            Bitmap.createBitmap(px, r.width(), r.height(), Bitmap.Config.ARGB_8888), text, color, lineSize
+        )
     }
 
     private fun showResults(items: List<ResultView.Item>) {
