@@ -131,3 +131,10 @@ fun prepareForTranslation(text: String): String {
     }
     return t
 }
+
+/** Dos muestras de pantalla son "distintas" si más del 1,5 % de los puntos cambió de brillo de verdad. */
+fun screenChanged(a: IntArray, b: IntArray): Boolean {
+    var changed = 0
+    for (i in a.indices) if (abs(a[i] - b[i]) > 24) changed++
+    return changed * 1000 > a.size * 15
+}

@@ -62,6 +62,12 @@ import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
+import kotlin.math.hypot
+import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 
 class TranslateService : Service() {
 
@@ -72,6 +78,8 @@ class TranslateService : Service() {
         const val PREFS = "ajustes"
         const val KEY_GOOGLE = "google_key"
         private const val ACTION_STOP = "stop"
+        private const val SIG_W = 36
+        private const val SIG_H = 64
         private const val CHANNEL = "traductor"
     }
 
@@ -84,7 +92,6 @@ class TranslateService : Service() {
     private var latest: Image? = null
     private var bubble: TextView? = null
     private var resultView: View? = null
-    private var busy = false
 
     private var recognizer: TextRecognizer? = null
     private val langId = LanguageIdentification.getClient()
@@ -128,7 +135,7 @@ class TranslateService : Service() {
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setContentTitle("Traductor activo")
-            .setContentText("Tocá la burbuja 文A para traducir la pantalla")
+            .setContentText("Tocá la burbuja 文A para pausar; arrastrala a la ✕ para cerrar")
             .addAction(Notification.Action.Builder(null as Icon?, "Detener", stop).build())
             .build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
@@ -158,6 +165,11 @@ class TranslateService : Service() {
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or extraFlags, PixelFormat.TRANSLUCENT
     )
 
+    private var bubbleLp: WindowManager.LayoutParams? = null
+    private var closeTarget: TextView? = null
+    private var live = false
+    private var loop: Job? = null
+
     private fun showBubble() {
         val m = screenMetrics()
         val size = (56 * m.density).toInt()
@@ -171,8 +183,7 @@ class TranslateService : Service() {
             textSize = 18f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            contentDescription = "Traducir pantalla"
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xDD1565C0.toInt()) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
         }
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
@@ -181,52 +192,157 @@ class TranslateService : Service() {
                 MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y; moved = false }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (abs(dx) > slop || abs(dy) > slop) moved = true
-                    if (moved) { lp.x = startX + dx.toInt(); lp.y = startY + dy.toInt(); wm.updateViewLayout(v, lp) }
+                    if (!moved && (abs(dx) > slop || abs(dy) > slop)) { moved = true; showCloseTarget(true) }
+                    if (moved) {
+                        lp.x = startX + dx.toInt(); lp.y = startY + dy.toInt(); wm.updateViewLayout(v, lp)
+                        closeTarget?.alpha = if (overCloseTarget(e.rawX, e.rawY)) 1f else 0.6f
+                    }
                 }
-                MotionEvent.ACTION_UP -> if (!moved) { v.performClick(); translateScreen() }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) { v.performClick(); setLive(!live) }
+                    else {
+                        showCloseTarget(false)
+                        if (overCloseTarget(e.rawX, e.rawY)) stopSelf()
+                    }
+                }
             }
             true
         }
         wm.addView(b, lp)
         bubble = b
+        bubbleLp = lp
+        setLive(true)
     }
 
-    private fun translateScreen() {
-        val b = bubble ?: return
-        if (busy) return
-        busy = true
-        scope.launch {
-            try {
-                b.visibility = View.INVISIBLE
-                delay(150) // esperar un cuadro sin la burbuja
-                val bmp = latest?.toBitmap()
-                b.visibility = View.VISIBLE
-                if (bmp == null) { toast("No pude capturar la pantalla"); return@launch }
-                b.text = "…"
-                val blocks = recognizer!!.process(InputImage.fromBitmap(bmp, 0)).await().textBlocks
-                val results = translateBlocks(bmp, blocks)
-                bmp.recycle()
-                if (results.isEmpty()) toast("No encontré texto para traducir") else showResults(results)
-            } catch (e: Exception) {
-                toast("Error: ${e.message}")
-            } finally {
-                b.text = "文A"
-                busy = false
+    /** Círculo con ✕ abajo de la pantalla: soltar la burbuja ahí cierra el traductor. */
+    private fun showCloseTarget(show: Boolean) {
+        closeTarget?.let { wm.removeView(it) }
+        closeTarget = null
+        if (!show) return
+        val m = screenMetrics()
+        val size = (64 * m.density).toInt()
+        val t = TextView(this).apply {
+            text = "✕"
+            textSize = 26f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            alpha = 0.6f
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xDDC62828.toInt()) }
+        }
+        wm.addView(t, overlayParams(size, size, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (m.widthPixels - size) / 2
+            y = m.heightPixels - size - (96 * m.density).toInt()
+        })
+        closeTarget = t
+    }
+
+    private fun overCloseTarget(rawX: Float, rawY: Float): Boolean {
+        val m = screenMetrics()
+        val cx = m.widthPixels / 2f
+        val cy = m.heightPixels - (128 * m.density)
+        return hypot(rawX - cx, rawY - cy) < 80 * m.density
+    }
+
+    /** Tocar la burbuja: prende o apaga la traducción en vivo (apagada, la traducción desaparece al instante). */
+    private fun setLive(on: Boolean) {
+        live = on
+        (bubble?.background as? GradientDrawable)?.setColor(if (on) 0xDD2E7D32.toInt() else 0xDD546E7A.toInt())
+        bubble?.contentDescription = if (on) "Traducción en vivo activada. Tocar para pausar, arrastrar a la X para cerrar"
+            else "Traducción pausada. Tocar para activar, arrastrar a la X para cerrar"
+        loop?.cancel()
+        clearOverlay()
+        if (on) loop = scope.launch { liveLoop() }
+    }
+
+    /**
+     * Traducción en vivo: mira la pantalla 4 veces por segundo. Cuando cambia (scroll, otra página)
+     * saca la traducción vieja; cuando se queda quieta, traduce lo que hay y lo dibuja encima.
+     */
+    private suspend fun liveLoop() = coroutineScope {
+        var lastSig: IntArray? = null
+        var stableSince = 0L
+        var ref: IntArray? = null      // cómo debería verse la pantalla ahora (con nuestra traducción encima)
+        var refPendingSince = 0L       // > 0: se acaba de dibujar; tomar la referencia en 200 ms
+        var job: Job? = null
+        while (true) {
+            delay(250)
+            val img = latest ?: continue
+            val sig = img.signature()
+            val now = SystemClock.uptimeMillis()
+            if (translatedFor != null) {
+                if (refPendingSince > 0) { if (now - refPendingSince > 200) { ref = sig; refPendingSince = 0 }; continue }
+                if (ref != null && !screenChanged(sig, ref)) continue
+                // El contenido cambió (scroll, otra página): cortar lo que se estaba traduciendo y sacar lo viejo.
+                job?.cancel()
+                clearOverlay()
+                ref = null
+                lastSig = sig; stableSince = now
+                continue
+            }
+            if (lastSig == null || screenChanged(sig, lastSig)) { lastSig = sig; stableSince = now; continue }
+            if (now - stableSince < 300) continue
+            // Quieta 300 ms y sin traducción encima: traducir. El bucle sigue vigilando mientras tanto.
+            val bmp = img.toBitmap()
+            translatedFor = sig
+            ref = sig
+            job = launch {
+                try {
+                    translateLive(bmp) { items -> showOverlay(items); refPendingSince = SystemClock.uptimeMillis() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    toastOnce("Error: ${e.message}")
+                } finally {
+                    bmp.recycle()
+                }
             }
         }
     }
 
-    /** Junta los pedazos de cada globo, detecta el idioma una sola vez y traduce todos los globos a la vez. */
+    private var translatedFor: IntArray? = null
+
+    /** Muestra de la pantalla en una grilla chica de grises, para notar cambios sin procesar la imagen entera. */
+    private fun Image.signature(): IntArray {
+        val plane = planes[0]
+        val buf = plane.buffer
+        val skip = bubbleLp?.let { Rect(it.x, it.y, it.x + it.width, it.y + it.height) }
+        return IntArray(SIG_W * SIG_H) { i ->
+            val x = (i % SIG_W) * width / SIG_W + width / (2 * SIG_W)
+            val y = (i / SIG_W) * height / SIG_H + height / (2 * SIG_H)
+            if (skip?.contains(x, y) == true) 0 // la burbuja no cuenta como cambio de pantalla
+            else {
+                val o = y * plane.rowStride + x * plane.pixelStride
+                ((buf.get(o).toInt() and 0xFF) + (buf.get(o + 1).toInt() and 0xFF) + (buf.get(o + 2).toInt() and 0xFF)) / 3
+            }
+        }
+    }
+
+    // Traducciones ya hechas: si el mismo globo vuelve a aparecer (scroll chico), sale al instante.
+    private val cache = object : LinkedHashMap<String, String>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>) = size > 2000
+    }
+    private val shownToasts = mutableSetOf<String>()
+    private fun toastOnce(msg: String) { if (shownToasts.add(msg.take(60))) toast(msg) }
+
     private class Bubble(val lines: List<Text.Line>, val vertical: Boolean, val box: Rect, val lineSize: Int) {
         // Japonés vertical: columnas de derecha a izquierda. Horizontal: de arriba a abajo.
         val text = lines.sortedBy { if (vertical) -it.boundingBox!!.right else it.boundingBox!!.top }.joinToString("\n") { it.text }
     }
 
-    /** Junta los pedazos de cada globo, los traduce todos juntos y les borra el texto original. */
-    private suspend fun translateBlocks(bmp: Bitmap, blocks: List<Text.TextBlock>): List<ResultView.Item> = coroutineScope {
-        val lines = blocks.flatMap { it.lines }.filter { it.boundingBox != null && it.text.any(Char::isLetter) }
-        if (lines.isEmpty()) return@coroutineScope emptyList()
+    /**
+     * Lee la pantalla, junta los pedazos de cada globo y los traduce. Primero muestra la traducción
+     * rápida del celular (o la guardada) y, si hay clave, la reemplaza por la de Gemini cuando llega.
+     */
+    private suspend fun translateLive(bmp: Bitmap, showOverlay: (List<ResultView.Item>) -> Unit) = coroutineScope {
+        fun show(items: List<ResultView.Item>) { ensureActive(); showOverlay(items) }
+        val bubbleRect = bubbleLp?.let { Rect(it.x, it.y, it.x + it.width, it.y + it.height) }
+        val blocks = recognizer!!.process(InputImage.fromBitmap(bmp, 0)).await().textBlocks
+        val lines = blocks.flatMap { it.lines }.filter { l ->
+            val b = l.boundingBox
+            b != null && l.text.any(Char::isLetter) && (bubbleRect == null || !Rect.intersects(b, bubbleRect))
+        }
+        if (lines.isEmpty()) { show(emptyList()); return@coroutineScope }
         fun Rect.isVertical() = height() > width() * 1.5f
         val boxes = lines.map { it.boundingBox!! }
         val bubbles = groupBubbles(
@@ -246,26 +362,43 @@ class TranslateService : Service() {
         }
         val originals = bubbles.map { it.text }
         val prepared = originals.map(::prepareForTranslation)
-
-        val key = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GOOGLE, "").orEmpty().trim()
-        var translated: List<String>? = null
-        if (key.isNotEmpty()) {
-            translated = try { geminiTranslate(key, prepared) } catch (e: Exception) {
-                try { googleTranslate(key, prepared) } catch (e2: Exception) {
-                    toast("Google falló (${e.message}); uso el traductor del celular"); null
-                }
-            }
-        }
-        translated = translated ?: offlineTranslate(blocks, prepared) ?: return@coroutineScope emptyList()
-
         val screen = withContext(Dispatchers.Default) {
             IntArray(bmp.width * bmp.height).also { bmp.getPixels(it, 0, bmp.width, 0, 0, bmp.width, bmp.height) }
         }
-        bubbles.indices.filter { translated[it].isNotBlank() && !translated[it].equals(prepared[it], ignoreCase = true) }.map { i ->
-            async(Dispatchers.Default) {
-                letter(bmp, screen, bubbles[i].box, translated[i].matchCase(originals[i]), bubbles[i].lineSize)
+
+        suspend fun render(translated: List<String>) = bubbles.indices
+            .filter { translated[it].isNotBlank() && !translated[it].equals(prepared[it], ignoreCase = true) }
+            .map { i -> async(Dispatchers.Default) { letter(bmp, screen, bubbles[i].box, translated[i].matchCase(originals[i]), bubbles[i].lineSize) } }
+            .awaitAll().filterNotNull()
+
+        val cached = prepared.map { cache[it] }
+        if (cached.all { it != null }) { show(render(cached.map { it!! })); return@coroutineScope }
+
+        val key = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GOOGLE, "").orEmpty().trim()
+        val missing = prepared.indices.filter { cached[it] == null }
+        val best = if (key.isEmpty()) null else async {
+            try { geminiTranslate(key, prepared) } catch (e: Exception) {
+                try { googleTranslate(key, prepared) } catch (e2: Exception) {
+                    toastOnce("Google falló (${e.message}); uso el traductor del celular"); null
+                }
             }
-        }.awaitAll().filterNotNull()
+        }
+        // Fase rápida: traductor del celular (en menos de un segundo) mientras Google piensa.
+        val quick = withTimeoutOrNull(1500) { offlineTranslate(blocks, missing.map { prepared[it] }) }
+        if (quick != null) {
+            val merged = cached.toMutableList()
+            missing.forEachIndexed { k, i -> merged[i] = quick[k] }
+            val items = render(merged.map { it.orEmpty() })
+            show(items)
+        }
+        val good = best?.await()
+        if (good != null) {
+            prepared.indices.forEach { cache[prepared[it]] = good[it] }
+            val items = render(good)
+            show(items)
+        } else if (quick == null && best == null) {
+            show(emptyList()) // texto ya en el idioma del celular
+        }
     }
 
     private var geminiModel: String? = null
@@ -394,25 +527,32 @@ class TranslateService : Service() {
         )
     }
 
-    private fun showResults(items: List<ResultView.Item>) {
-        bubble?.visibility = View.GONE
+    /** Dibuja la traducción encima de la pantalla. No toma toques: se puede seguir scrolleando debajo. */
+    private fun showOverlay(items: List<ResultView.Item>) {
+        removeOverlayView()
+        if (items.isEmpty()) return
         val v = ResultView(this, items, comicFont)
-        v.setOnClickListener { closeResults() }
         val lp = overlayParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         )
         if (Build.VERSION.SDK_INT >= 28) {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
         wm.addView(v, lp)
         resultView = v
+        bubble?.let { wm.removeView(it); wm.addView(it, bubbleLp) } // la burbuja siempre arriba de la traducción
     }
 
-    private fun closeResults() {
+    private fun removeOverlayView() {
         resultView?.let { wm.removeView(it); (it as ResultView).recycle() }
         resultView = null
-        bubble?.visibility = View.VISIBLE
+    }
+
+    private fun clearOverlay() {
+        removeOverlayView()
+        translatedFor = null
     }
 
     private fun Image.toBitmap(): Bitmap {
@@ -429,7 +569,8 @@ class TranslateService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
-        resultView?.let { wm.removeView(it); (it as ResultView).recycle() }
+        removeOverlayView()
+        closeTarget?.let { wm.removeView(it) }
         bubble?.let { wm.removeView(it) }
         virtualDisplay?.release()
         latest?.close()
