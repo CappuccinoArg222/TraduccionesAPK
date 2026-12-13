@@ -4,23 +4,20 @@ import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
-import android.provider.Settings
-import android.view.Gravity
-import android.text.InputType
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
-import android.widget.TextView
+import android.provider.Settings as AndroidSettings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 
 class MainActivity : ComponentActivity() {
 
-    private var script = "latin"
-    private lateinit var googleKey: EditText
+    companion object {
+        const val EXTRA_OPEN_LIBRARY = "open_library"
+    }
+
+    private val ui = UiState()
 
     private val capture = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val data = r.data
@@ -29,57 +26,37 @@ class MainActivity : ComponentActivity() {
                 Intent(this, TranslateService::class.java)
                     .putExtra(TranslateService.EXTRA_CODE, r.resultCode)
                     .putExtra(TranslateService.EXTRA_DATA, data)
-                    .putExtra(TranslateService.EXTRA_SCRIPT, script)
             )
+            Library.prepareInBackground(this) // bajar el paquete de idioma mientras leés
             moveTaskToBack(true)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = (24 * resources.displayMetrics.density).toInt()
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(pad, pad, pad, pad)
-            addView(TextView(this@MainActivity).apply {
-                text = "Aparece una burbuja 文A sobre cualquier app. Tocala para traducir lo que hay en pantalla; tocá la traducción para cerrarla. La burbuja se puede arrastrar."
-                textSize = 16f
-            })
-            addView(TextView(this@MainActivity).apply { text = "\nIdioma del texto en pantalla:"; textSize = 16f })
-            addView(RadioGroup(this@MainActivity).apply {
-                listOf("latin" to "Inglés, portugués, francés…", "ja" to "Japonés", "ko" to "Coreano").forEachIndexed { i, (key, label) ->
-                    addView(RadioButton(this@MainActivity).apply {
-                        id = i + 1
-                        text = label
-                        isChecked = i == 0
-                        setOnClickListener { script = key }
-                    })
-                }
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "\nClave de Google (opcional, traduce mucho mejor con Gemini). Se saca gratis en aistudio.google.com. Sin clave usa el traductor del celular:"
-                textSize = 16f
-            })
-            googleKey = EditText(this@MainActivity).apply {
-                hint = "Pegá tu clave acá"
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                setText(getSharedPreferences(TranslateService.PREFS, MODE_PRIVATE).getString(TranslateService.KEY_GOOGLE, ""))
-            }
-            addView(googleKey)
-            addView(Button(this@MainActivity).apply {
-                text = "Iniciar traductor"
-                setOnClickListener { start() }
-            })
-        })
+        enableEdgeToEdge()
+        handle(intent)
+        setContent { CozyTheme { App(ui, ::openBubble) } }
     }
 
-    private fun start() {
-        getSharedPreferences(TranslateService.PREFS, MODE_PRIVATE).edit()
-            .putString(TranslateService.KEY_GOOGLE, googleKey.text.toString().trim()).apply()
-        if (!Settings.canDrawOverlays(this)) {
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    /** Tres toques en el globo: abrir la biblioteca y pedir nombre para la carpeta nueva. */
+    private fun handle(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_LIBRARY, false) != true) return
+        intent.removeExtra(EXTRA_OPEN_LIBRARY)
+        ui.tab = 1
+        ui.openFolder = null
+        ui.askName = Library.pending(this).isNotEmpty()
+    }
+
+    private fun openBubble() {
+        if (!AndroidSettings.canDrawOverlays(this)) {
             Toast.makeText(this, "Activá \"Mostrar sobre otras apps\" y volvé", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             return
         }
         capture.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())

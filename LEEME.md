@@ -1,22 +1,15 @@
-# Traductor de pantalla (Android)
+# Globo Manga
 
-## Compilar e instalar
-1. Instalá Android Studio en tu compu y abrí esta carpeta (File > Open).
-2. Esperá a que termine "Gradle sync" (descarga dependencias la primera vez).
-3. Conectá el celular con la depuración USB activada y tocá Run ▶.
-   O bien: Build > Build APK(s) y pasá `app/build/outputs/apk/debug/app-debug.apk` al celular.
+Traductor de manga para Android: capturás páginas con un globo flotante y las leés traducidas en tu biblioteca.
 
 ## Uso
-1. Abrí "Traductor de pantalla" y tocá **Iniciar traductor**.
-2. Dale el permiso "Mostrar sobre otras apps" y aceptá la grabación de pantalla (elegí "Pantalla completa").
-3. Aparece la burbuja **文A**. Tocala sobre cualquier app y la traducción se dibuja encima del texto.
-   Tocá la traducción para cerrarla. Arrastrá la burbuja para moverla.
-4. Para cerrarlo: "Detener" en la notificación.
+1. Pestaña **Abrir globo**: elegí el idioma del manga, pegá tu clave de Google si tenés (opcional) y tocá **Abrir globo**.
+2. En tu app de manga: **1 toque** al globo = captura (se numeran en orden).
+3. **3 toques** = el globo se pone amarillo y abre la **Biblioteca**: ponele nombre a la carpeta y se traduce sola.
+4. Tocá la carpeta para leer: **lado derecho** = página siguiente, **lado izquierdo** = anterior, **centro** = barra.
+5. Mantener apretada una carpeta = renombrar o eliminar. Arrastrar el globo a la ✕ = cerrarlo.
 
-Traduce al idioma del celular (o a español). Todo corre en el teléfono; solo usa internet
-la primera vez que encuentra cada idioma, para descargar su modelo (~30 MB).
+Traducción: con clave usa Gemini (Google), si no, el traductor del celular. Todo queda guardado en el teléfono.
 
-## Limitaciones
-- Al iniciar elegís qué texto leer: alfabeto latino, japonés o coreano. Para cambiar, detené y volvé a iniciar. Chino no está incluido.
-- Si girás la pantalla, detenelo y volvé a iniciarlo.
-- Las apps protegidas (bancos, Netflix) se capturan en negro, y no hay traducción ahí.
+## Compilar
+GitHub Actions compila el APK en cada cambio (pestaña Actions → Artifacts). También se puede abrir en Android Studio.
