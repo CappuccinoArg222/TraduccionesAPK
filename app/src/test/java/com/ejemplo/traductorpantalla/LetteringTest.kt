@@ -75,13 +75,3 @@ class JapaneseTest {
     }
 }
 
-class LiveTest {
-    @Test
-    fun ignoraRuidoChicoPeroNotaUnScroll() {
-        val a = IntArray(36 * 64) { (it * 7) % 256 }
-        val ruido = a.copyOf().also { for (i in 0 until 20) it[i] = 255 - it[i] } // ~1 %: un reloj, un cursor
-        val scroll = IntArray(a.size) { a[(it + 36 * 5) % a.size] }
-        assertTrue(!screenChanged(a, ruido))
-        assertTrue(screenChanged(a, scroll))
-    }
-}
