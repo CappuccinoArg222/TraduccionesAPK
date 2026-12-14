@@ -7,3 +7,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "TraductorPantalla"
 include(":app")
+include(":subtitulos")
