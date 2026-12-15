@@ -1,0 +1,119 @@
+package com.ejemplo.personajes
+
+import android.content.Context
+import android.net.Uri
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+object Settings {
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("ajustes", Context.MODE_PRIVATE)
+    fun key(ctx: Context) = prefs(ctx).getString("google_key", "").orEmpty().trim()
+    fun setKey(ctx: Context, v: String) = prefs(ctx).edit().putString("google_key", v.trim()).apply()
+}
+
+/** Emociones que puede mostrar el avatar (Gemini elige una en cada respuesta). */
+val EMOTIONS = listOf("neutral", "saluda", "feliz", "riendo", "sonrojado", "sorprendido", "pensativo", "triste", "enojado", "asustado")
+
+val EMOTION_EMOJI = mapOf(
+    "neutral" to "🙂", "saluda" to "👋", "feliz" to "😊", "riendo" to "😆", "sonrojado" to "😳",
+    "sorprendido" to "😮", "pensativo" to "🤔", "triste" to "😢", "enojado" to "😠", "asustado" to "😨",
+)
+
+fun normalizeEmotion(s: String?): String = s?.trim()?.lowercase()?.takeIf { it in EMOTIONS } ?: "neutral"
+
+data class Message(val fromUser: Boolean, val text: String, val emotion: String = "neutral")
+
+/**
+ * Un personaje guardado en el celular:
+ *   characters/<id>/character.json   ficha, memoria e imagen elegida para cada emoción
+ *   characters/<id>/images/…         imágenes del personaje
+ *   characters/<id>/chat.json        la conversación
+ */
+class Character(val dir: File) {
+    var name = ""
+    var tagline = ""
+    var personality = ""
+    var speech = ""
+    var background = ""
+    var relationship = ""
+    var likes = ""
+    var greeting = ""
+    var userName = ""
+    var memories = mutableListOf<String>()
+    var emotionImages = mutableMapOf<String, String>() // emoción → nombre de archivo en images/
+
+    val id: String get() = dir.name
+    val imagesDir get() = File(dir, "images").apply { mkdirs() }
+    private val sheet get() = File(dir, "character.json")
+    private val chatFile get() = File(dir, "chat.json")
+
+    init {
+        if (sheet.exists()) {
+            val o = JSONObject(sheet.readText())
+            name = o.optString("name"); tagline = o.optString("tagline"); personality = o.optString("personality")
+            speech = o.optString("speech"); background = o.optString("background"); relationship = o.optString("relationship")
+            likes = o.optString("likes"); greeting = o.optString("greeting"); userName = o.optString("userName")
+            o.optJSONArray("memories")?.let { a -> memories = MutableList(a.length()) { a.getString(it) } }
+            o.optJSONObject("emotionImages")?.let { m -> m.keys().forEach { emotionImages[it] = m.getString(it) } }
+        }
+    }
+
+    fun save() {
+        dir.mkdirs()
+        sheet.writeText(JSONObject()
+            .put("name", name).put("tagline", tagline).put("personality", personality).put("speech", speech)
+            .put("background", background).put("relationship", relationship).put("likes", likes)
+            .put("greeting", greeting).put("userName", userName)
+            .put("memories", JSONArray(memories))
+            .put("emotionImages", JSONObject(emotionImages as Map<*, *>))
+            .toString(2))
+        Characters.version.value++
+    }
+
+    fun images(): List<File> = imagesDir.listFiles()?.filter { it.isFile }?.sortedBy { it.name }.orEmpty()
+
+    /** Imagen para una emoción; si no tiene una propia, la neutral o la primera. */
+    fun imageFor(emotion: String): File? =
+        listOf(emotion, "neutral").firstNotNullOfOrNull { e -> emotionImages[e]?.let { File(imagesDir, it) }?.takeIf(File::exists) }
+            ?: images().firstOrNull()
+
+    fun chat(): List<Message> = if (!chatFile.exists()) emptyList() else JSONArray(chatFile.readText()).let { a ->
+        List(a.length()) { i -> a.getJSONObject(i).let { Message(it.getBoolean("u"), it.getString("t"), it.optString("e", "neutral")) } }
+    }
+
+    fun saveChat(messages: List<Message>) {
+        chatFile.writeText(JSONArray(messages.map { JSONObject().put("u", it.fromUser).put("t", it.text).put("e", it.emotion) }).toString())
+    }
+
+    fun clearChat() = chatFile.delete()
+}
+
+object Characters {
+    /** Cambia cada vez que algo cambia: la pantalla se actualiza sola. */
+    val version = MutableStateFlow(0)
+
+    private fun root(ctx: Context) = File(ctx.filesDir, "characters").apply { mkdirs() }
+
+    fun all(ctx: Context): List<Character> =
+        root(ctx).listFiles()?.filter { File(it, "character.json").exists() }?.sortedByDescending { it.name }?.map(::Character).orEmpty()
+
+    fun get(ctx: Context, id: String) = Character(File(root(ctx), id))
+
+    fun newDir(ctx: Context) = File(root(ctx), System.currentTimeMillis().toString())
+
+    /** Copia imágenes elegidas por el usuario dentro del personaje. */
+    fun addImages(ctx: Context, c: Character, uris: List<Uri>) {
+        val start = c.images().size
+        uris.forEachIndexed { i, uri ->
+            val ext = if (ctx.contentResolver.getType(uri) == "image/png") "png" else "jpg"
+            ctx.contentResolver.openInputStream(uri)?.use { input ->
+                File(c.imagesDir, "%03d.%s".format(start + i + 1, ext)).outputStream().use { input.copyTo(it) }
+            }
+        }
+        version.value++
+    }
+
+    fun delete(c: Character) { c.dir.deleteRecursively(); version.value++ }
+}

@@ -18,3 +18,7 @@ jobs:
         with:
           name: GloboSubs-apk
           path: subtitulos/build/outputs/apk/debug/subtitulos-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GloboRol-apk
+          path: personajes/build/outputs/apk/debug/personajes-debug.apk
