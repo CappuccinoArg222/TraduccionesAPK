@@ -166,3 +166,32 @@ class NamesTest {
         assertEquals(setOf("Sacarosa", "Mona"), s.who.toSet())
     }
 }
+
+class KeysTest {
+    private fun k(id: Long, adult: Boolean = false, on: Boolean = true, cd: Long = 0) = KeyEntry(id, "groq", "gsk_1234567890", "", "", on, adult, cd)
+
+    @Test
+    fun filaDeClavesConPausaYPlus18() {
+        val all = listOf(k(1), k(2, adult = true), k(3, cd = 5_000), k(4, on = false), k(5))
+        assertEquals(listOf(1L, 5L), Keys.candidates(all, adultScene = false, now = 1_000).map { it.id }) // la 3 está en pausa, la 4 apagada
+        assertEquals(listOf(5L, 1L), Keys.candidates(all, adultScene = false, now = 1_000, start = 1).map { it.id }) // reparte el uso
+        assertEquals(listOf(2L), Keys.candidates(all, adultScene = true, now = 1_000).map { it.id })
+        assertEquals(listOf(1L, 5L), Keys.candidates(listOf(k(1), k(5)), adultScene = true, now = 0).map { it.id }) // sin claves +18 usa las otras
+        assertEquals(listOf(1L, 3L, 5L), Keys.candidates(all, adultScene = false, now = 9_000).map { it.id }) // la pausa terminó
+    }
+
+    @Test
+    fun pausaSegunElError() {
+        assertEquals("sin tokens por ahora", Keys.cooldownFor(429, "You exceeded your current quota").second)
+        assertEquals("límite por minuto", Keys.cooldownFor(429, "Too many requests").second)
+        assertEquals("clave inválida", Keys.cooldownFor(401, "Invalid API key").second)
+        assertEquals("error pasajero", Keys.cooldownFor(503, "overloaded").second)
+    }
+
+    @Test
+    fun escenasCalientesYMascara() {
+        assertTrue(Keys.isSpicy("*la besa despacio*"))
+        assertTrue(!Keys.isSpicy("¿vamos a pescar al muelle?"))
+        assertEquals("gsk_12…7890", Keys.mask("gsk_1234567890"))
+    }
+}

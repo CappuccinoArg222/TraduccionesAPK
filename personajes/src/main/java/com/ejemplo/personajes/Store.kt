@@ -16,19 +16,8 @@ object Settings {
     fun adult(ctx: Context) = prefs(ctx).getBoolean("adult", false)
     fun setAdult(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("adult", v).apply()
 
-    /** Otra IA compatible con OpenAI (OpenRouter, LM Studio, etc.). Si hay dirección, se usa en vez de Gemini. */
-    fun otherUrl(ctx: Context) = prefs(ctx).getString("other_url", "").orEmpty().trim()
-    fun otherModel(ctx: Context) = prefs(ctx).getString("other_model", "").orEmpty().trim()
-    fun otherKey(ctx: Context) = prefs(ctx).getString("other_key", "").orEmpty().trim()
-    fun setOther(ctx: Context, url: String, model: String, key: String) =
-        prefs(ctx).edit().putString("other_url", url.trim()).putString("other_model", model.trim()).putString("other_key", key.trim()).apply()
-    /** Usar la otra IA (por ejemplo Grok) para todo, no solo para el rol +18. */
-    fun otherForAll(ctx: Context) = prefs(ctx).getBoolean("other_all", false)
-    fun setOtherForAll(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("other_all", v).apply()
-    fun otherReady(ctx: Context) = otherUrl(ctx).isNotEmpty() && otherModel(ctx).isNotEmpty()
-
     /** ¿Hay alguna IA configurada? (si no, todo funciona en modo sin conexión). */
-    fun hasAi(ctx: Context) = key(ctx).isNotEmpty() || otherReady(ctx)
+    fun hasAi(ctx: Context) = Keys.hasAny(ctx)
 }
 
 /** Emociones que puede mostrar el avatar (Gemini elige una en cada respuesta). */

@@ -118,6 +118,7 @@ private sealed interface Screen {
     data class Edit(val id: String) : Screen
     data class Images(val id: String) : Screen
     data object Islands : Screen
+    data object Keys : Screen
     data object Island : Screen
     data object Fishing : Screen
 }
@@ -126,11 +127,12 @@ private sealed interface Screen {
 fun App() {
     var screen by remember { mutableStateOf<Screen>(Screen.Library) }
     when (val s = screen) {
-        Screen.Library -> Library(onCreate = { screen = Screen.Create }, onOpen = { screen = Screen.Chat(it) }, onIsland = { screen = Screen.Islands })
+        Screen.Library -> Library(onCreate = { screen = Screen.Create }, onOpen = { screen = Screen.Chat(it) }, onIsland = { screen = Screen.Islands }, onKeys = { screen = Screen.Keys })
         Screen.Create -> Create(onBack = { screen = Screen.Library }, onDone = { screen = Screen.Chat(it) })
         is Screen.Chat -> Chat(s.id, onBack = { screen = Screen.Library }, onEdit = { screen = Screen.Edit(s.id) })
         is Screen.Edit -> Edit(s.id, onBack = { screen = Screen.Chat(s.id) }, onDeleted = { screen = Screen.Library }, onSearch = { screen = Screen.Images(s.id) })
         is Screen.Images -> ImageSearch(Characters.get(LocalContext.current, s.id), onBack = { screen = Screen.Edit(s.id) })
+        Screen.Keys -> KeysScreen(onBack = { screen = Screen.Library })
         Screen.Islands -> IslandsScreen(onBack = { screen = Screen.Library }, onOpen = { screen = Screen.Island })
         Screen.Island -> IslandScreen(onBack = { screen = Screen.Islands }, onChat = { screen = Screen.Chat(it) }, onFish = { screen = Screen.Fishing })
         Screen.Fishing -> FishingGame(onBack = { screen = Screen.Island })
@@ -150,12 +152,10 @@ private fun Thumb(file: File?, modifier: Modifier, contentScale: ContentScale = 
 // ---------- Biblioteca ----------
 
 @Composable
-private fun Library(onCreate: () -> Unit, onOpen: (String) -> Unit, onIsland: () -> Unit) {
+private fun Library(onCreate: () -> Unit, onOpen: (String) -> Unit, onIsland: () -> Unit, onKeys: () -> Unit) {
     val ctx = LocalContext.current
     val version by Characters.version.collectAsState()
     val list = remember(version) { Characters.all(ctx) }
-    var key by remember { mutableStateOf(Settings.key(ctx)) }
-    var showKey by remember { mutableStateOf(key.isEmpty()) }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
@@ -175,7 +175,7 @@ private fun Library(onCreate: () -> Unit, onOpen: (String) -> Unit, onIsland: ()
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Mis personajes 🎭", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { showKey = !showKey }) { Text("🔑 Clave") }
+                    TextButton(onClick = onKeys) { Text("🔑 Claves") }
                 }
             }
             if (list.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -191,46 +191,13 @@ private fun Library(onCreate: () -> Unit, onOpen: (String) -> Unit, onIsland: ()
                     }
                 }
             }
-            if (showKey) item(span = { GridItemSpan(maxLineSpan) }) {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Clave de Google (opcional)", fontWeight = FontWeight.Bold)
-                        Text("Todo funciona sin clave. Con una clave de Gemini (gratis en aistudio.google.com) los personajes hablan mucho más natural.", fontSize = 14.sp)
-                        OutlinedTextField(
-                            value = key, onValueChange = { key = it; Settings.setKey(ctx, it) },
-                            placeholder = { Text("Pegala acá") }, singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
-                        )
-                        var otherUrl by remember { mutableStateOf(Settings.otherUrl(ctx)) }
-                        var otherModel by remember { mutableStateOf(Settings.otherModel(ctx)) }
-                        var otherKey by remember { mutableStateOf(Settings.otherKey(ctx)) }
-                        var otherAll by remember { mutableStateOf(Settings.otherForAll(ctx)) }
-                        fun saveOther() = Settings.setOther(ctx, otherUrl, otherModel, otherKey)
-                        Text("🤖 Grok u otra IA (compatible con OpenAI)", fontWeight = FontWeight.SemiBold)
-                        Text("Se usa para el rol +18 con personajes adultos (y para todo si no hay clave de Gemini).", fontSize = 13.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { otherUrl = "https://api.x.ai/v1"; otherModel = "grok-4"; saveOther() }, colors = ButtonDefaults.buttonColors(containerColor = Lavender)) { Text("Usar Grok") }
-                            TextButton(onClick = { otherUrl = ""; otherModel = ""; otherKey = ""; saveOther() }) { Text("Quitar") }
-                        }
-                        OutlinedTextField(otherKey, { otherKey = it; saveOther() }, placeholder = { Text("Clave de Grok (console.x.ai)") },
-                            singleLine = true, visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(otherUrl, { otherUrl = it; saveOther() }, placeholder = { Text("https://api.x.ai/v1") },
-                            singleLine = true, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(otherModel, { otherModel = it; saveOther() }, placeholder = { Text("Modelo (ej: grok-4)") },
-                            singleLine = true, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Usar esta IA para todo (chat normal e isla)", fontSize = 14.sp, modifier = Modifier.weight(1f))
-                            androidx.compose.material3.Switch(otherAll, { otherAll = it; Settings.setOtherForAll(ctx, it) })
-                        }
-                        var adult by remember { mutableStateOf(Settings.adult(ctx)) }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("🔞 Contenido +18", fontWeight = FontWeight.SemiBold)
-                                Text("Solo con personajes marcados como adultos en Personalizar. Nunca contenido sexual con menores.", fontSize = 12.sp)
-                            }
-                            androidx.compose.material3.Switch(adult, { adult = it; Settings.setAdult(ctx, it) })
-                        }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                val keys = remember(version) { Keys.load(ctx) }
+                Card(Modifier.clickable(onClick = onKeys), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("🔑 Claves de IA (${keys.count { it.enabled }} activas · ${keys.count { it.enabled && it.adult }} para +18)", fontWeight = FontWeight.Bold)
+                        Text(if (keys.isEmpty()) "Todo funciona sin IA. Agregá claves gratis para que hablen mucho más natural."
+                            else "Se usan en fila: si una se gasta, sigue con la siguiente. Tocá para administrarlas.", fontSize = 13.sp)
                     }
                 }
             }

@@ -318,7 +318,7 @@ fun IslandScreen(onBack: () -> Unit, onChat: (String) -> Unit, onFish: () -> Uni
             (if (cast.isNotEmpty()) " It is done by: ${cast.joinToString()}." else "") + " Use the residents' names exactly as written."
         thinking = true
         var usedAi = false
-        val scenes = (if (!Settings.hasAi(ctx)) null else runCatching { Gemini.islandScenes(Settings.key(ctx), residents, night, isl.hour(), special) }
+        val scenes = (if (!Settings.hasAi(ctx)) null else runCatching { Gemini.islandScenes(Settings.key(ctx), residents, night, isl.hour(), special, Settings.adult(ctx) && Keys.isSpicy(o.text)) }
             .onFailure { o.detail = "La IA falló (${it.message}); sigo sin conexión" }.getOrNull()?.take(2)?.takeIf { it.isNotEmpty() }?.also { usedAi = true })
             ?: runCatching { listOf(Offline.orderScene(o.text, o.who, residents)) }.getOrNull()
         thinking = false

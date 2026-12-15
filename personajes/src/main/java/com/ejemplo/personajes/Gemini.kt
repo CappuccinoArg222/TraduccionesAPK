@@ -26,15 +26,34 @@ object Gemini {
         .put("required", JSONArray(fields.map { it.first }))
     private fun emotionEnum() = str().put("enum", JSONArray(EMOTIONS))
 
-    /** Un pedido a Gemini que devuelve JSON según el esquema. Prueba modelos en orden y recuerda el que anduvo. */
+    private var rotation = 0
+
     /**
-     * Elige la IA: la otra (por ejemplo Grok) para el rol +18 con personajes adultos, o para todo si así se configuró
-     * o si no hay clave de Gemini; si no, Gemini.
+     * Pide la respuesta a la fila de claves (como FreeLLMAPI): prueba las claves activas en orden y, si una se
+     * gastó, es inválida o falla, la pausa y sigue con la siguiente sin cortar lo que se estaba haciendo.
+     * Las escenas +18 van a las claves marcadas +18; lo demás, a las normales.
      */
-    private suspend fun generate(key: String, system: String?, contents: JSONArray, schema: JSONObject, temperature: Double, adultChat: Boolean = false): String =
-        if (Settings.otherReady(ctx) && (adultChat || Settings.otherForAll(ctx) || Settings.key(ctx).isEmpty()))
-            openAi(Settings.otherKey(ctx), system, contents, schema, temperature)
-        else withContext(Dispatchers.IO) {
+    private suspend fun generate(key: String, system: String?, contents: JSONArray, schema: JSONObject, temperature: Double, adultChat: Boolean = false): String {
+        val order = Keys.candidates(Keys.load(ctx), adultChat, System.currentTimeMillis(), rotation++)
+        if (order.isEmpty()) throw IOException("No hay claves de IA activas (o todas están en pausa)")
+        var last: Exception? = null
+        for (k in order) {
+            try {
+                val out = if (k.provider == "gemini") gemini(k.key, system, contents, schema, temperature) else openAi(k, system, contents, schema, temperature)
+                if (k.status != "✅ funciona") Keys.update(ctx, k.id) { it.status = "✅ funciona" }
+                return out
+            } catch (e: Exception) {
+                last = e
+                val (pause, why) = Keys.cooldownFor((e as? ApiError)?.code ?: 0, e.message.orEmpty())
+                Keys.update(ctx, k.id) { it.cooldownUntil = System.currentTimeMillis() + pause; it.status = "⏸ $why" }
+            }
+        }
+        throw last ?: IOException("Ninguna IA respondió")
+    }
+
+    /** Gemini nativo. Prueba modelos en orden y recuerda el que anduvo. */
+    private suspend fun gemini(key: String, system: String?, contents: JSONArray, schema: JSONObject, temperature: Double): String =
+        withContext(Dispatchers.IO) {
             val body = JSONObject()
                 .put("contents", contents)
                 .put("generationConfig", JSONObject()
@@ -64,7 +83,7 @@ object Gemini {
                         c.outputStream.use { it.write(body.toString().toByteArray()) }
                         val ok = c.responseCode in 200..299
                         val reply = (if (ok) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-                        if (!ok) throw IOException(runCatching { JSONObject(reply).getJSONObject("error").getString("message") }.getOrDefault("error ${c.responseCode}"))
+                        if (!ok) throw ApiError(c.responseCode, runCatching { JSONObject(reply).getJSONObject("error").getString("message") }.getOrDefault("error ${c.responseCode}"))
                         val cand = JSONObject(reply).getJSONArray("candidates").getJSONObject(0)
                         val parts = cand.optJSONObject("content")?.optJSONArray("parts")
                             ?: throw IOException("Google bloqueó la respuesta (${cand.optString("finishReason")})")
@@ -76,50 +95,101 @@ object Gemini {
                     }
                 } catch (e: Exception) {
                     last = e
+                    if (e is ApiError && e.code in listOf(400, 401, 403, 429)) break // clave mala o gastada: no sirve probar otro modelo
                 }
             }
             throw last ?: IOException("Gemini no respondió")
         }
 
-    /** Otra IA con el formato de OpenAI (OpenRouter, LM Studio, Ollama…): mismo pedido, otra dirección. */
-    private suspend fun openAi(key: String, system: String?, contents: JSONArray, schema: JSONObject, temperature: Double): String = withContext(Dispatchers.IO) {
+    /** IA con el formato de OpenAI (Groq, OpenRouter, Mistral, Grok, FreeLLMAPI…): mismo pedido, otra dirección. */
+    private suspend fun openAi(k: KeyEntry, system: String?, contents: JSONArray, schema: JSONObject, temperature: Double): String = withContext(Dispatchers.IO) {
         val messages = JSONArray()
         messages.put(JSONObject().put("role", "system").put("content",
             (system ?: "You are a helpful assistant.") + "\n\nAnswer ONLY with valid JSON (no markdown) matching this JSON schema:\n$schema"))
         for (i in 0 until contents.length()) {
             val turn = contents.getJSONObject(i)
             val parts = turn.getJSONArray("parts")
-            val content = JSONArray()
-            for (j in 0 until parts.length()) {
-                val p = parts.getJSONObject(j)
-                p.optJSONObject("inline_data")?.let { d ->
-                    content.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:${d.getString("mime_type")};base64,${d.getString("data")}")))
-                } ?: content.put(JSONObject().put("type", "text").put("text", p.optString("text")))
+            val hasImage = (0 until parts.length()).any { parts.getJSONObject(it).has("inline_data") }
+            // Solo texto: mandarlo como texto simple (algunos modelos no aceptan la lista de partes).
+            val content: Any = if (!hasImage) (0 until parts.length()).joinToString("\n") { parts.getJSONObject(it).optString("text") }
+            else JSONArray().apply {
+                for (j in 0 until parts.length()) {
+                    val p = parts.getJSONObject(j)
+                    p.optJSONObject("inline_data")?.let { d ->
+                        put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:${d.getString("mime_type")};base64,${d.getString("data")}")))
+                    } ?: put(JSONObject().put("type", "text").put("text", p.optString("text")))
+                }
             }
             messages.put(JSONObject().put("role", if (turn.optString("role") == "model") "assistant" else "user").put("content", content))
         }
-        val body = JSONObject().put("model", Settings.otherModel(ctx)).put("messages", messages).put("temperature", temperature)
-        val c = URL(Settings.otherUrl(ctx).trimEnd('/') + "/chat/completions").openConnection() as HttpURLConnection
+        val body = JSONObject().put("model", k.model.ifBlank { Keys.provider(k.provider).model }).put("messages", messages).put("temperature", temperature)
+        val text = JSONObject(http(k, "/chat/completions", body)).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content")
+        // Algunos modelos rodean el JSON con texto o ```json: quedarse con el JSON.
+        val start = text.indexOfFirst { it == '{' || it == '[' }
+        val end = text.indexOfLast { it == '}' || it == ']' }
+        if (start < 0 || end < start) throw IOException("La IA no devolvió JSON")
+        text.substring(start, end + 1)
+    }
+
+    private fun baseOf(k: KeyEntry) = k.baseUrl.ifBlank { Keys.provider(k.provider).baseUrl }.trimEnd('/')
+
+    /** POST (con cuerpo) o GET a una IA compatible con OpenAI. */
+    private fun http(k: KeyEntry, path: String, body: JSONObject?): String {
+        val c = URL(baseOf(k) + path).openConnection() as HttpURLConnection
         try {
-            c.requestMethod = "POST"
-            c.doOutput = true
             c.connectTimeout = 15_000
             c.readTimeout = 120_000
-            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            if (key.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer $key")
-            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            if (k.key.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer ${k.key}")
+            if (body != null) {
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+            }
             val ok = c.responseCode in 200..299
             val reply = (if (ok) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (!ok) throw IOException(runCatching { JSONObject(reply).getJSONObject("error").getString("message") }.getOrDefault("error ${c.responseCode}"))
-            val text = JSONObject(reply).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
-            // Algunos modelos rodean el JSON con texto o ```json: quedarse con el JSON.
-            val start = text.indexOfFirst { it == '{' || it == '[' }
-            val end = text.indexOfLast { it == '}' || it == ']' }
-            if (start < 0 || end < start) throw IOException("La IA no devolvió JSON")
-            text.substring(start, end + 1)
+            if (!ok) throw ApiError(c.responseCode, runCatching {
+                JSONObject(reply).let { o -> o.optJSONObject("error")?.optString("message") ?: o.optString("message") ?: o.toString() }
+            }.getOrDefault("error ${c.responseCode}").ifBlank { "error ${c.responseCode}" })
+            return reply
         } finally {
             c.disconnect()
         }
+    }
+
+    /**
+     * Prueba una clave con un pedido mínimo. En las compatibles con OpenAI también busca un modelo que exista
+     * (si el elegido no está, toma uno gratis, y para +18 prefiere uno sin censura). Devuelve el texto de estado.
+     */
+    suspend fun testKey(k: KeyEntry): String = withContext(Dispatchers.IO) {
+        try {
+            if (k.provider == "gemini") {
+                gemini(k.key, null, userTurn(text("Reply with {\"ok\": true}")), JSONObject().put("type", "OBJECT")
+                    .put("properties", JSONObject().put("ok", JSONObject().put("type", "BOOLEAN"))), 0.0)
+            } else {
+                val ids = runCatching {
+                    JSONObject(http(k, "/models", null)).optJSONArray("data")?.let { a -> List(a.length()) { a.getJSONObject(it).optString("id") } }
+                }.getOrNull().orEmpty()
+                if (ids.isNotEmpty() && k.model !in ids) k.model = pickModel(k, ids)
+                http(k, "/chat/completions", JSONObject().put("model", k.model.ifBlank { Keys.provider(k.provider).model }).put("max_tokens", 5)
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Di hola"))))
+            }
+            k.cooldownUntil = 0
+            k.status = "✅ funciona" + if (k.model.isNotBlank()) " (${k.model})" else ""
+        } catch (e: Exception) {
+            k.status = "❌ " + (e.message ?: "no responde").take(120)
+        }
+        k.status
+    }
+
+    private fun pickModel(k: KeyEntry, ids: List<String>): String {
+        val def = Keys.provider(k.provider).model
+        if (def in ids && !(k.adult && k.provider == "openrouter")) return def
+        val pool = if (k.provider == "openrouter") ids.filter { it.endsWith(":free") }.ifEmpty { ids } else ids
+        val uncensored = Regex("dolphin|venice|uncensored|hermes|abliterat|nous|mytho|lumimaid", RegexOption.IGNORE_CASE)
+        return (if (k.adult) pool.firstOrNull { uncensored.containsMatchIn(it) } else null)
+            ?: pool.firstOrNull { Regex("llama.*(70b|instruct)|mistral|qwen|gemma", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+            ?: pool.first()
     }
 
     private fun userTurn(vararg parts: JSONObject) = JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray(parts.toList())))
@@ -204,7 +274,8 @@ object Gemini {
         turns.forEach { (fromUser, t) ->
             contents.put(JSONObject().put("role", if (fromUser) "user" else "model").put("parts", JSONArray().put(text(t))))
         }
-        val adult = Settings.adult(ctx) && c.adult
+        // Las claves +18 se guardan para las escenas calientes.
+        val adult = Settings.adult(ctx) && c.adult && Keys.isSpicy(history.takeLast(4).joinToString(" ") { it.text })
         val o = JSONObject(generate(key, systemPrompt(c, Settings.adult(ctx)), contents, obj("emotion" to emotionEnum(), "reply" to str()), 0.9, adultChat = adult))
         return Message(false, o.getString("reply").trim(), normalizeEmotion(o.optString("emotion")))
     }
@@ -232,7 +303,7 @@ object Gemini {
      * El "director" de la isla: inventa las próximas escenas según quiénes son, cómo se llevan,
      * la hora y lo que ordenó el jugador.
      */
-    suspend fun islandScenes(key: String, residents: List<Character>, night: Boolean, hour: Float, special: String? = null): List<Scene> {
+    suspend fun islandScenes(key: String, residents: List<Character>, night: Boolean, hour: Float, special: String? = null, adultScene: Boolean = false): List<Scene> {
         val names = residents.joinToString("\n") { c ->
             val rels = residents.filter { it.id != c.id }.joinToString("; ") { o -> Island.rel(c.id, o.id).let { "${o.name}: ${it.label} (${it.score})" } }
             "- ${c.name}${if (c.adult) " (adult)" else ""}: ${c.tagline}. Personality: ${c.personality.take(280)}. Money: ${Island.coins(c.id)} coins. Items: ${Island.items[c.id].orEmpty().joinToString().ifBlank { "nothing" }}. Relationships: ${rels.ifBlank { "none" }}"
@@ -280,7 +351,7 @@ object Gemini {
             "trades" to JSONObject().put("type", "ARRAY").put("items", obj("seller" to str(), "buyer" to str(), "item" to str(), "price" to JSONObject().put("type", "INTEGER"))),
             "builds" to JSONObject().put("type", "ARRAY").put("items", obj("by" to str(), "name" to str(), "emoji" to str(), "cost" to JSONObject().put("type", "INTEGER"))),
         )
-        val arr = JSONArray(generate(key, null, userTurn(text(prompt)), JSONObject().put("type", "ARRAY").put("items", sceneSchema), 1.0))
+        val arr = JSONArray(generate(key, null, userTurn(text(prompt)), JSONObject().put("type", "ARRAY").put("items", sceneSchema), 1.0, adultScene))
         return List(arr.length()) { i ->
             val o = arr.getJSONObject(i)
             fun strings(name: String) = o.optJSONArray(name)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
