@@ -204,11 +204,25 @@ private fun Library(onCreate: () -> Unit, onOpen: (String) -> Unit, onIsland: ()
                         )
                         var otherUrl by remember { mutableStateOf(Settings.otherUrl(ctx)) }
                         var otherModel by remember { mutableStateOf(Settings.otherModel(ctx)) }
-                        Text("¿Otra IA? (compatible con OpenAI: OpenRouter, LM Studio, Ollama…). Si completás esto, la clave de arriba se usa para esa IA.", fontSize = 13.sp)
-                        OutlinedTextField(otherUrl, { otherUrl = it; Settings.setOther(ctx, it, otherModel) }, placeholder = { Text("https://openrouter.ai/api/v1") },
+                        var otherKey by remember { mutableStateOf(Settings.otherKey(ctx)) }
+                        var otherAll by remember { mutableStateOf(Settings.otherForAll(ctx)) }
+                        fun saveOther() = Settings.setOther(ctx, otherUrl, otherModel, otherKey)
+                        Text("🤖 Grok u otra IA (compatible con OpenAI)", fontWeight = FontWeight.SemiBold)
+                        Text("Se usa para el rol +18 con personajes adultos (y para todo si no hay clave de Gemini).", fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { otherUrl = "https://api.x.ai/v1"; otherModel = "grok-4"; saveOther() }, colors = ButtonDefaults.buttonColors(containerColor = Lavender)) { Text("Usar Grok") }
+                            TextButton(onClick = { otherUrl = ""; otherModel = ""; otherKey = ""; saveOther() }) { Text("Quitar") }
+                        }
+                        OutlinedTextField(otherKey, { otherKey = it; saveOther() }, placeholder = { Text("Clave de Grok (console.x.ai)") },
+                            singleLine = true, visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(otherUrl, { otherUrl = it; saveOther() }, placeholder = { Text("https://api.x.ai/v1") },
                             singleLine = true, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(otherModel, { otherModel = it; Settings.setOther(ctx, otherUrl, it) }, placeholder = { Text("Modelo (ej: nombre-del-modelo)") },
+                        OutlinedTextField(otherModel, { otherModel = it; saveOther() }, placeholder = { Text("Modelo (ej: grok-4)") },
                             singleLine = true, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Usar esta IA para todo (chat normal e isla)", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                            androidx.compose.material3.Switch(otherAll, { otherAll = it; Settings.setOtherForAll(ctx, it) })
+                        }
                         var adult by remember { mutableStateOf(Settings.adult(ctx)) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -254,7 +268,7 @@ private fun Create(onBack: () -> Unit, onDone: (String) -> Unit) {
     var userName by remember { mutableStateOf("") }
     val images = remember { mutableStateListOf<Uri>() }
     var step by remember { mutableStateOf<String?>(null) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { images += it }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(40)) { images += it }
 
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().imePadding()
@@ -312,7 +326,7 @@ private fun Create(onBack: () -> Unit, onDone: (String) -> Unit) {
                         step = "Conociendo a ${c.name}…"
                         // Con Gemini la ficha sale mucho más completa; sin clave (o si falla) se arma con tus notas y la wiki.
                         val o = runCatching {
-                            if (key.isEmpty()) null else Gemini.buildSheet(key, c.name, wikiText, notes, c.userName, c.images())
+                            if (!Settings.hasAi(ctx)) null else Gemini.buildSheet(key, c.name, wikiText, notes, c.userName, c.images())
                                 .let { j -> j.keys().asSequence().associateWith { j.getString(it) } }
                         }.getOrNull() ?: Offline.sheet(c.name, wikiText, notes, c.userName)
                         c.tagline = o["tagline"].orEmpty(); c.personality = o["personality"].orEmpty(); c.speech = o["speech"].orEmpty()
@@ -376,7 +390,7 @@ private fun Chat(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
         scope.launch {
             try {
                 val key = Settings.key(ctx)
-                val answer = if (key.isEmpty()) { delay(600L + kotlin.random.Random.nextLong(900)); Offline.reply(c, messages.toList()) }
+                val answer = if (!Settings.hasAi(ctx)) { delay(250L + kotlin.random.Random.nextLong(350)); Offline.reply(c, messages.toList()) }
                     else runCatching { Gemini.reply(key, c, messages.toList()) }.getOrElse {
                         Toast.makeText(ctx, "Gemini no respondió; contesto en modo sin conexión", Toast.LENGTH_SHORT).show()
                         Offline.reply(c, messages.toList())
@@ -388,7 +402,7 @@ private fun Chat(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
                 emotion = answer.emotion
                 tick++
                 // Cada 10 mensajes tuyos, guardar en su memoria lo importante que pasó.
-                if (key.isNotEmpty() && messages.count { it.fromUser } % 10 == 0) launch {
+                if (Settings.hasAi(ctx) && messages.count { it.fromUser } % 10 == 0) launch {
                     runCatching { Gemini.newMemories(key, c, messages.takeLast(24)) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let {
                         val fresh = Characters.get(ctx, id)
                         fresh.memories += it
@@ -479,7 +493,7 @@ private fun Edit(id: String, onBack: () -> Unit, onDeleted: () -> Unit, onSearch
     var choosingFor by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<String?>(null) } // "chat", "memory" o "delete"
     val scope = rememberCoroutineScope()
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(40)) { uris ->
         scope.launch {
             val files = withContext(Dispatchers.IO) { Characters.addImages(ctx, c, uris) }
             Toast.makeText(ctx, "Recortando y mirando sus expresiones…", Toast.LENGTH_SHORT).show()

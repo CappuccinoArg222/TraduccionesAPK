@@ -32,6 +32,18 @@ class Money(val who: String, val delta: Int, val reason: String)
 class Trade(val seller: String, val buyer: String, val item: String, val price: Int)
 class Build(val by: String, val name: String, val emoji: String, val cost: Int)
 
+/** Una orden del jugador en la fila: qué pidió, quiénes la hacen y en qué quedó. */
+class Order(val id: Long, val text: String, val who: List<String>, var status: String = Order.QUEUED, var detail: String = "") {
+    companion object {
+        const val QUEUED = "en cola"
+        const val RUNNING = "ejecutando"
+        const val DONE = "hecha"
+        const val FAILED = "falló"
+        const val CANCELLED = "cancelada"
+    }
+    val active get() = status == QUEUED || status == RUNNING
+}
+
 class Scene(
     val place: String, val who: List<String>, val activity: String, val lines: List<Line>, val changes: List<Change>, val news: String,
     val money: List<Money> = emptyList(), val trades: List<Trade> = emptyList(), val builds: List<Build> = emptyList(),
@@ -48,7 +60,7 @@ class IslandData(val file: File) {
     val rels = mutableMapOf<String, Rel>()
     var places = defaultPlaces()
     val log = mutableListOf<String>()
-    val orders = mutableListOf<String>()
+    val orders = mutableListOf<Order>()
     var palette = "tropical" // tropical, otoño, nieve
     val fish = mutableMapOf<String, Int>()
     var treasury = 1000
@@ -86,6 +98,15 @@ class IslandData(val file: File) {
         o.optJSONObject("fish")?.let { m -> m.keys().forEach { fish[it] = m.getInt(it) } }
         o.optJSONObject("money")?.let { m -> m.keys().forEach { money[it] = m.getInt(it) } }
         o.optJSONObject("items")?.let { m -> m.keys().forEach { k -> m.getJSONArray(k).let { a -> items[k] = MutableList(a.length()) { a.getString(it) } } } }
+        o.optJSONArray("orders")?.let { a ->
+            repeat(a.length()) { i ->
+                val j = a.getJSONObject(i)
+                val who = j.optJSONArray("who")?.let { w -> List(w.length()) { w.getString(it) } }.orEmpty()
+                // Si la app se cerró en medio de una orden, vuelve a la fila.
+                val st = j.optString("status").let { if (it == Order.RUNNING) Order.QUEUED else it }
+                orders += Order(j.getLong("id"), j.getString("text"), who, st, j.optString("detail"))
+            }
+        }
     }
 
     fun save() {
@@ -99,6 +120,9 @@ class IslandData(val file: File) {
             .put("fish", JSONObject(fish as Map<*, *>))
             .put("money", JSONObject(money as Map<*, *>))
             .put("items", JSONObject().apply { items.forEach { (k, v) -> put(k, JSONArray(v)) } })
+            .put("orders", JSONArray(orders.takeLast(40).map {
+                JSONObject().put("id", it.id).put("text", it.text).put("who", JSONArray(it.who)).put("status", it.status).put("detail", it.detail)
+            }))
             .toString())
     }
 

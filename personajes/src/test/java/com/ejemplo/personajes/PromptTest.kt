@@ -103,13 +103,14 @@ class OfflineTest {
     @Test
     fun laIslaArmaEscenasConLosHabitantes() {
         val a = char("Mona", "alegre"); val b = char("Ganyu", "tímida")
-        val scenes = Offline.scenes(listOf(a, b), night = false, orders = listOf("Mona y Ganyu se enamoran"), r = kotlin.random.Random(2))
+        val scenes = Offline.scenes(listOf(a, b), night = false, r = kotlin.random.Random(2))
         assertEquals(3, scenes.size)
-        assertEquals("pareja", scenes[0].changes.single().label)
+        val order = Offline.orderScene("mona y ganyu se enamoran", emptyList(), listOf(a, b), kotlin.random.Random(2))
+        assertEquals("pareja", order.changes.single().label)
         val arrival = Offline.arrival(char("Sacarosa", "tímida"), "llega en barco", listOf(a, b), kotlin.random.Random(3)).single()
         assertEquals("muelle", arrival.place)
         assertTrue(arrival.changes.all { it.label == "conocidos" }) // no se conocían: se presentan
-        scenes.forEach { s -> assertTrue(s.who.all { it in listOf("Mona", "Ganyu") }); assertTrue(s.lines.isNotEmpty()) }
+        (scenes + order).forEach { s -> assertTrue(s.who.all { it in listOf("Mona", "Ganyu") }); assertTrue(s.lines.isNotEmpty()) }
     }
 }
 
@@ -143,5 +144,25 @@ class EconomyTest {
         assertEquals(1000 + 20, isl.treasury)
         assertEquals(listOf("🐟"), isl.items["g"])
         assertTrue(isl.places.any { it.label == "Tienda" && it.emoji == "🏪" })
+    }
+}
+
+class NamesTest {
+    init { Islands.use(IslandData(Files.createTempFile("isla", ".json").toFile().apply { delete() })) }
+    private fun c(n: String) = Character(Files.createTempDirectory("pj").toFile()).apply { name = n }
+
+    @Test
+    fun reconoceNombresAMediasYSinTildes() {
+        val all = listOf(c("Mona"), c("Ganyu"), c("Sacarosa"), c("Constanza"))
+        assertEquals(listOf("Ganyu", "Mona"), Offline.mentioned("que GANYU invite a mona al bar", all).map { it.name })
+        assertEquals(listOf("Sacarosa"), Offline.mentioned("sacaro cocina algo", all).map { it.name })
+        assertEquals(emptyList<String>(), Offline.mentioned("vamos con todos", all).map { it.name }) // "con" no es Constanza
+    }
+
+    @Test
+    fun losElegidosHacenLaOrden() {
+        val all = listOf(c("Mona"), c("Ganyu"), c("Sacarosa"))
+        val s = Offline.orderScene("hagan una carrera", listOf("Sacarosa", "Mona"), all, kotlin.random.Random(1))
+        assertEquals(setOf("Sacarosa", "Mona"), s.who.toSet())
     }
 }

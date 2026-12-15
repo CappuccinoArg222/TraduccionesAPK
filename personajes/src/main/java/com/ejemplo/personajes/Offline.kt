@@ -149,13 +149,23 @@ object Offline {
 
     private fun line(c: Character, text: String, emotion: String, r: Random) = Line(c.name, flavor(archetype(c), text, r).take(110), emotion)
 
-    /** Escenas de la isla sin Gemini, según relaciones, hora y órdenes del jugador. */
-    fun scenes(residents: List<Character>, night: Boolean, orders: List<String>, r: Random = Random): List<Scene> {
-        if (residents.isEmpty()) return emptyList()
-        val out = mutableListOf<Scene>()
-        orders.forEach { out += orderScene(it, residents, r) }
-        repeat(3 - out.size.coerceAtMost(3)) { out += randomScene(residents, night, r) }
-        return out
+    /** Escenas de la isla sin Gemini, según relaciones y hora. */
+    fun scenes(residents: List<Character>, night: Boolean, r: Random = Random): List<Scene> =
+        if (residents.isEmpty()) emptyList() else List(3) { randomScene(residents, night, r) }
+
+    /**
+     * Personajes nombrados en una orden, aunque estén escritos a medias o sin tildes
+     * ("mona", "Ganyu-sama", "sacaro" → Sacarosa).
+     */
+    fun mentioned(order: String, residents: List<Character>): List<Character> {
+        val o = plain(order)
+        val words = o.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        return residents.filter { c ->
+            val name = plain(c.name)
+            name in o || name.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 3 }.any { nt ->
+                words.any { w -> w == nt || (w.length >= 4 && nt.length >= 4 && (nt.startsWith(w) || w.startsWith(nt))) }
+            }
+        }.sortedBy { o.indexOf(plain(it.name).take(4)).let { i -> if (i < 0) Int.MAX_VALUE else i } }
     }
 
     private fun pair(residents: List<Character>, r: Random): Pair<Character, Character?> {
@@ -302,10 +312,14 @@ object Offline {
         ), listOf(Change(a.name, b.name, 3, "")), "💬 ${a.name} y ${b.name} charlaron en la plaza")
     }
 
-    /** Convierte una orden del jugador en una escena (detecta qué tipo de evento y a quiénes nombra). */
-    private fun orderScene(order: String, residents: List<Character>, r: Random): Scene {
+    /**
+     * Convierte una orden del jugador en una escena: detecta qué tipo de evento es y quiénes lo hacen
+     * (los que elegiste en [who], o si no, los que nombra la orden).
+     */
+    fun orderScene(order: String, who: List<String>, residents: List<Character>, r: Random = Random): Scene {
         val o = plain(order)
-        val named = residents.filter { plain(it.name) in o }
+        val chosen = who.mapNotNull { n -> residents.firstOrNull { it.name.equals(n, true) } }
+        val named = chosen.ifEmpty { mentioned(order, residents) }
         val cast = (named + residents.filter { it !in named }.shuffled(r)).distinct()
         val a = cast.first()
         val b = cast.getOrNull(1) ?: a

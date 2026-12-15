@@ -191,6 +191,11 @@ fun IslandScreen(onBack: () -> Unit, onChat: (String) -> Unit, onFish: () -> Uni
     var dragging by remember { mutableStateOf<Place?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) } // news, settings, residents
     var order by remember { mutableStateOf("") }
+    var ordersVersion by remember { mutableIntStateOf(0) } // cambia cuando una orden cambia de estado
+    var nowDoing by remember { mutableStateOf<String?>(null) }
+    var cancelRunning by remember { mutableStateOf(false) }
+    var skipLine by remember { mutableStateOf(false) }
+    val whoPick = remember { mutableStateListOf<String>() }
     var speed by remember { mutableIntStateOf(isl.speed) }
     val sprites = remember { HashMap<String, Bitmap>() }
     var ground by remember { mutableStateOf<Bitmap?>(null) }
@@ -262,16 +267,22 @@ fun IslandScreen(onBack: () -> Unit, onChat: (String) -> Unit, onFish: () -> Uni
         actors.filter { it !in cast }.forEach(::wander)
         var waited = 0
         while (cast.any { !it.arrived } && waited < 80) { delay(100); waited++ }
+        nowDoing = "${scene.activity} · ${scene.who.joinToString(", ")} (${place.label})"
         cast.forEach { it.activity = scene.activity.take(2).trim() }
         for (line in scene.lines) {
+            if (cancelRunning) break
             val a = actorNamed(line.speaker) ?: continue
             a.talking = true
             talk = Talk(a.c, line.text, line.emotion)
             Sound.play(Sound.forEmotion(line.emotion))
-            delay(2400L + line.text.length * 45L)
+            // Tocar el cuadro de diálogo pasa a la siguiente línea.
+            var ms = 1800L + line.text.length * 35L
+            while (ms > 0 && !skipLine && !cancelRunning) { delay(100); ms -= 100 }
+            skipLine = false
             a.talking = false
         }
         talk = null
+        if (cancelRunning) { cast.forEach { it.activity = null }; nowDoing = null; return } // cancelada: no cambia nada
         for (ch in scene.changes) {
             val a = actorNamed(ch.a) ?: continue
             val b = actorNamed(ch.b) ?: continue
@@ -292,8 +303,33 @@ fun IslandScreen(onBack: () -> Unit, onChat: (String) -> Unit, onFish: () -> Uni
         if (scene.news.isNotBlank()) { isl.addNews(scene.news); headline = scene.news }
         cast.forEach { it.activity = null }
         isl.save()
-        delay(1500)
+        nowDoing = null
+        delay(800)
         headline = null
+    }
+
+    /** Ejecuta una orden de la fila: la IA (o el modo sin conexión) arma la escena, se actúa y queda registrado cómo salió. */
+    suspend fun runOrder(o: Order) {
+        cancelRunning = false
+        o.status = Order.RUNNING; o.detail = "Pensando la escena…"; ordersVersion++; isl.save()
+        val residents = actors.map { it.c }
+        val cast = o.who.ifEmpty { Offline.mentioned(o.text, residents).map { it.name } }
+        val special = "THE PLAYER ORDERS THIS TO HAPPEN NOW, show it clearly in scene 1: \"${o.text}\"." +
+            (if (cast.isNotEmpty()) " It is done by: ${cast.joinToString()}." else "") + " Use the residents' names exactly as written."
+        thinking = true
+        var usedAi = false
+        val scenes = (if (!Settings.hasAi(ctx)) null else runCatching { Gemini.islandScenes(Settings.key(ctx), residents, night, isl.hour(), special) }
+            .onFailure { o.detail = "La IA falló (${it.message}); sigo sin conexión" }.getOrNull()?.take(2)?.takeIf { it.isNotEmpty() }?.also { usedAi = true })
+            ?: runCatching { listOf(Offline.orderScene(o.text, o.who, residents)) }.getOrNull()
+        thinking = false
+        if (scenes == null) { o.status = Order.FAILED; o.detail = "No se pudo armar la escena"; ordersVersion++; isl.save(); return }
+        if (!cancelRunning) { o.detail = "Actuando…"; ordersVersion++ }
+        for (sc in scenes) { if (cancelRunning) break; play(sc) }
+        o.status = if (cancelRunning) Order.CANCELLED else Order.DONE
+        o.detail = when { cancelRunning -> "Cancelada por vos"; usedAi -> "Hecha con IA"; else -> "Hecha (modo sin conexión)" }
+        cancelRunning = false
+        ordersVersion++
+        isl.save()
     }
 
     // El director: llegadas/salidas primero, después la vida diaria (con IA o sin conexión).
@@ -315,7 +351,7 @@ fun IslandScreen(onBack: () -> Unit, onChat: (String) -> Unit, onFish: () -> Uni
                 else
                     "SPECIAL EVENT (scene 1): ${ev.c.name} leaves the island right now, ${if (ev.good) "on good terms" else "on bad terms, angry"}: \"${ev.how}\". Show the farewell at the muelle; each resident reacts according to their relationship (friends sad or hurt, rivals glad) and apply the relationship changes. Only write this one scene."
                 thinking = true
-                val scenes = (if (key.isEmpty()) null else runCatching { Gemini.islandScenes(key, residents, night, isl.hour(), special) }.getOrNull()?.take(if (ev.arrive) 2 else 1))
+                val scenes = (if (!Settings.hasAi(ctx)) null else runCatching { Gemini.islandScenes(key, residents, night, isl.hour(), special) }.getOrNull()?.take(if (ev.arrive) 2 else 1))
                     ?.takeIf { it.isNotEmpty() }
                     ?: if (ev.arrive) Offline.arrival(ev.c, ev.how, residents) else Offline.departure(ev.c, ev.how, ev.good, residents)
                 thinking = false
@@ -334,21 +370,22 @@ fun IslandScreen(onBack: () -> Unit, onChat: (String) -> Unit, onFish: () -> Uni
                 continue
             }
             if (actors.isEmpty()) { delay(800); continue }
+            // Las órdenes van de a una y en orden de llegada, nunca una encima de otra.
+            val next = isl.orders.firstOrNull { it.status == Order.QUEUED }
+            if (next != null) { runOrder(next); continue }
             if (queue.isEmpty()) {
                 actors.forEach(::wander)
-                if (isl.orders.isEmpty()) {
-                    var waitMs = if (key.isEmpty()) 9000 else 3000 // dejarlos pasear un rato
-                    while (waitMs > 0 && events.isEmpty() && isl.orders.isEmpty()) { delay(250); if (speed != 0) waitMs -= 250 }
-                    if (events.isNotEmpty()) continue
-                }
+                var waitMs = if (Settings.hasAi(ctx)) 1500 else 6000 // dejarlos pasear un rato
+                fun interrupted() = events.isNotEmpty() || isl.orders.any { it.status == Order.QUEUED }
+                while (waitMs > 0 && !interrupted()) { delay(250); if (speed != 0) waitMs -= 250 }
+                if (interrupted()) continue
                 thinking = true
-                val scenes = (if (key.isEmpty()) null else runCatching { Gemini.islandScenes(key, actors.map { it.c }, night, isl.hour()) }.getOrNull())
-                    ?.takeIf { it.isNotEmpty() } ?: Offline.scenes(actors.map { it.c }, night, isl.orders.toList())
+                val scenes = (if (!Settings.hasAi(ctx)) null else runCatching { Gemini.islandScenes(key, actors.map { it.c }, night, isl.hour()) }.getOrNull())
+                    ?.takeIf { it.isNotEmpty() } ?: Offline.scenes(actors.map { it.c }, night)
                 thinking = false
-                isl.orders.clear()
                 queue.addAll(scenes)
             }
-            queue.removeFirstOrNull()?.let { play(it) }
+            queue.removeFirstOrNull()?.let { play(it); cancelRunning = false }
         }
     }
 
@@ -452,6 +489,8 @@ fun IslandScreen(onBack: () -> Unit, onChat: (String) -> Unit, onFish: () -> Uni
                     Text((if (night) "🌙 " else "☀️ ") + isl.clock() + "  💰${isl.treasury}" + if (thinking) "  🎬…" else "",
                         color = Color.White.copy(alpha = 0.85f), fontFamily = Pixel, fontSize = 12.sp)
                 }
+                val active = ordersVersion.let { isl.orders.count { it.active } }
+                TextButton(onClick = { dialog = "orders" }) { Text(if (active > 0) "📋$active" else "📋", fontSize = 18.sp, color = Color.White) }
                 TextButton(onClick = { dialog = "residents" }) { Text("👥", fontSize = 20.sp) }
                 TextButton(onClick = { dialog = "news" }) { Text("📰", fontSize = 20.sp) }
                 TextButton(onClick = { dialog = "settings" }) { Text("⚙️", fontSize = 20.sp) }
@@ -479,20 +518,29 @@ fun IslandScreen(onBack: () -> Unit, onChat: (String) -> Unit, onFish: () -> Uni
 
         // Abajo: cuadro de diálogo con la imagen real, personaje elegido y órdenes.
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding().navigationBarsPadding().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            talk?.let { DialogBox(it) }
+            talk?.let { DialogBox(it) { skipLine = true } }
             selected?.let { a -> ResidentCard(isl, a.c, actors.map { it.c }, onChat = { onChat(a.c.id) }, onClose = { selected = null }) }
+            if (whoPick.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Lo hacen:", color = Color.White, fontFamily = Pixel, fontSize = 12.sp)
+                whoPick.toList().forEach { n -> PixelChip("$n ✕", true) { whoPick.remove(n) } }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(color = Color(0xDD1B1730), shape = RoundedCornerShape(8.dp), modifier = Modifier.clickable { dialog = "who" }) {
+                    Text("👥", fontSize = 18.sp, modifier = Modifier.padding(10.dp))
+                }
+                Spacer(Modifier.size(6.dp))
                 OutlinedTextField(
                     value = order, onValueChange = { order = it }, singleLine = true,
                     placeholder = { Text("📣 Ordená qué pasa…", fontFamily = Pixel) }, shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.weight(1f).background(Color(0xDD1B1730), RoundedCornerShape(8.dp)),
                 )
-                Spacer(Modifier.size(8.dp))
+                Spacer(Modifier.size(6.dp))
                 Button(onClick = {
                     if (order.isNotBlank()) {
-                        isl.orders += order.trim(); queue.clear(); order = ""
+                        isl.orders += Order(System.currentTimeMillis(), order.trim(), whoPick.toList())
+                        order = ""; whoPick.clear(); ordersVersion++; isl.save()
                         Sound.play("send")
-                        Toast.makeText(ctx, "🎬 ¡Entendido! Ya empieza…", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, "📋 En la fila (#${isl.orders.count { it.active }}). Tocá 📋 para ver cómo va.", Toast.LENGTH_SHORT).show()
                     }
                 }, shape = RoundedCornerShape(8.dp)) { Text("➤") }
             }
@@ -512,6 +560,35 @@ fun IslandScreen(onBack: () -> Unit, onChat: (String) -> Unit, onFish: () -> Uni
             },
             confirmButton = { TextButton(onClick = { dialog = null }) { Text("Cerrar") } },
         )
+        "orders" -> OrdersDialog(
+            isl, ordersVersion, nowDoing, queue.toList(),
+            onCancel = { o ->
+                if (o.status == Order.RUNNING) cancelRunning = true else { o.status = Order.CANCELLED; o.detail = "Cancelada por vos" }
+                ordersVersion++; isl.save()
+            },
+            onRetry = { o -> isl.orders += Order(System.currentTimeMillis(), o.text, o.who); ordersVersion++; isl.save() },
+            onSkip = { cancelRunning = true },
+            onClear = { isl.orders.removeAll { !it.active }; ordersVersion++; isl.save() },
+            onClose = { dialog = null },
+        )
+        "who" -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text("👥 ¿Quiénes lo hacen?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (actors.isEmpty()) Text("Todavía no hay nadie en la isla.")
+                    actors.forEach { a ->
+                        val n = a.c.name
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { if (n in whoPick) whoPick.remove(n) else whoPick += n }) {
+                            androidx.compose.material3.Checkbox(n in whoPick, { if (it) whoPick += n else whoPick.remove(n) })
+                            Text(n)
+                        }
+                    }
+                }
+            },
+            confirmButton = { Button(onClick = { dialog = null }) { Text("Listo") } },
+            dismissButton = { TextButton(onClick = { whoPick.clear(); dialog = null }) { Text("Que decida la isla") } },
+        )
         "residents" -> ResidentsDialog(all, actors.map { it.c.id } + events.filter { it.arrive }.map { it.c.id }, onClose = { dialog = null }) { events += it }
         "settings" -> IslandSettings(isl, night, onEditPlaces = { dialog = null; editing = true; selected = null }) {
             dialog = null; night = isl.isNight(); ground = null
@@ -527,14 +604,15 @@ private fun PixelChip(text: String, on: Boolean, onClick: () -> Unit) =
 
 /** Cuadro de diálogo estilo RPG: imagen real del personaje con su emoción + texto que se va escribiendo. */
 @Composable
-private fun DialogBox(t: Talk) {
+private fun DialogBox(t: Talk, onTap: () -> Unit) {
     val img by produceState<ImageBitmap?>(null, t.c.id, t.emotion) {
         value = withContext(Dispatchers.IO) { t.c.imageFor(t.emotion)?.let { decodeSampled(it, 400)?.asImageBitmap() } }
     }
     var shown by remember(t) { mutableIntStateOf(0) }
     LaunchedEffect(t) { while (shown < t.text.length) { delay(22); shown++ } }
     Row(
-        Modifier.fillMaxWidth().background(Color(0xF01B1730), RoundedCornerShape(6.dp)).border(3.dp, Color.White, RoundedCornerShape(6.dp)).padding(10.dp),
+        Modifier.fillMaxWidth().background(Color(0xF01B1730), RoundedCornerShape(6.dp)).border(3.dp, Color.White, RoundedCornerShape(6.dp))
+            .clickable { if (shown < t.text.length) shown = t.text.length else onTap() }.padding(10.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Box(Modifier.size(84.dp, 104.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF2A2245))) {
@@ -671,5 +749,49 @@ private fun IslandSettings(isl: IslandData, night: Boolean, onEditPlaces: () -> 
             }
         },
         confirmButton = { Button(onClick = { save(); onClose() }) { Text("Guardar") } },
+    )
+}
+
+/** Fila de órdenes: qué está pasando ahora, qué escenas vienen, y cada orden con su estado (cancelar o repetir). */
+@Composable
+private fun OrdersDialog(
+    isl: IslandData, version: Int, nowDoing: String?, upcoming: List<Scene>,
+    onCancel: (Order) -> Unit, onRetry: (Order) -> Unit, onSkip: () -> Unit, onClear: () -> Unit, onClose: () -> Unit,
+) {
+    version.let { } // se vuelve a dibujar cuando cambia una orden
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("📋 Órdenes y acciones") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    Text("🎬 Ahora", fontWeight = FontWeight.Bold)
+                    Text(nowDoing ?: "Paseando por la isla…", fontSize = 14.sp)
+                    if (nowDoing != null) TextButton(onClick = onSkip) { Text("⏭ Saltar esta escena") }
+                }
+                if (upcoming.isNotEmpty()) {
+                    item { Text("🔜 Después", fontWeight = FontWeight.Bold) }
+                    items(upcoming) { sc -> Text("• ${sc.activity} · ${sc.who.joinToString(", ")}", fontSize = 14.sp) }
+                }
+                item { Text("📣 Tus órdenes", fontWeight = FontWeight.Bold) }
+                if (isl.orders.isEmpty()) item { Text("Todavía no diste ninguna. Escribila abajo; podés elegir quiénes la hacen con 👥.", fontSize = 14.sp) }
+                items(isl.orders.reversed(), key = { it.id }) { o ->
+                    val icon = when (o.status) { Order.QUEUED -> "⏳"; Order.RUNNING -> "🎬"; Order.DONE -> "✅"; Order.FAILED -> "⚠️"; else -> "🚫" }
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2245))) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text("$icon ${o.text}", fontWeight = FontWeight.SemiBold, color = Color.White)
+                            if (o.who.isNotEmpty()) Text("👥 ${o.who.joinToString()}", fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f))
+                            Text(o.status + if (o.detail.isNotBlank()) " · ${o.detail}" else "", fontSize = 12.sp, color = Color(0xFFFFD27A))
+                            Row {
+                                if (o.active) TextButton(onClick = { onCancel(o) }) { Text("✕ Cancelar") }
+                                else TextButton(onClick = { onRetry(o) }) { Text("⟳ Repetir") }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Cerrar") } },
+        dismissButton = { TextButton(onClick = onClear) { Text("Limpiar terminadas") } },
     )
 }

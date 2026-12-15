@@ -64,7 +64,7 @@ fun alphaBounds(px: IntArray, w: Int, h: Int): IntArray? {
 suspend fun learnImages(ctx: android.content.Context, c: Character, files: List<File>) {
     files.forEach { Cutout.cut(it) }
     val key = Settings.key(ctx)
-    if (key.isNotEmpty() && files.isNotEmpty()) {
+    if (Settings.hasAi(ctx) && files.isNotEmpty()) {
         val emotions = runCatching { Gemini.classifyImages(key, files) }.getOrElse { emptyList() }
         files.zip(emotions).forEach { (f, e) -> c.emotionImages.putIfAbsent(e, f.name) }
     }

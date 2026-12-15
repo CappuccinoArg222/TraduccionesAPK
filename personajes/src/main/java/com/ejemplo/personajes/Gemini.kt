@@ -27,8 +27,14 @@ object Gemini {
     private fun emotionEnum() = str().put("enum", JSONArray(EMOTIONS))
 
     /** Un pedido a Gemini que devuelve JSON según el esquema. Prueba modelos en orden y recuerda el que anduvo. */
-    private suspend fun generate(key: String, system: String?, contents: JSONArray, schema: JSONObject, temperature: Double): String =
-        if (Settings.otherUrl(ctx).isNotEmpty()) openAi(key, system, contents, schema, temperature) else withContext(Dispatchers.IO) {
+    /**
+     * Elige la IA: la otra (por ejemplo Grok) para el rol +18 con personajes adultos, o para todo si así se configuró
+     * o si no hay clave de Gemini; si no, Gemini.
+     */
+    private suspend fun generate(key: String, system: String?, contents: JSONArray, schema: JSONObject, temperature: Double, adultChat: Boolean = false): String =
+        if (Settings.otherReady(ctx) && (adultChat || Settings.otherForAll(ctx) || Settings.key(ctx).isEmpty()))
+            openAi(Settings.otherKey(ctx), system, contents, schema, temperature)
+        else withContext(Dispatchers.IO) {
             val body = JSONObject()
                 .put("contents", contents)
                 .put("generationConfig", JSONObject()
@@ -189,7 +195,7 @@ object Gemini {
     suspend fun reply(key: String, c: Character, history: List<Message>): Message {
         // Gemini espera que la charla empiece con el usuario y que los turnos se alternen.
         val turns = mutableListOf<Pair<Boolean, String>>()
-        history.takeLast(40).forEach { m ->
+        history.takeLast(24).forEach { m -> // menos historial = respuestas más rápidas
             if (turns.lastOrNull()?.first == m.fromUser) turns[turns.lastIndex] = m.fromUser to turns.last().second + "\n" + m.text
             else turns += m.fromUser to m.text
         }
@@ -198,7 +204,8 @@ object Gemini {
         turns.forEach { (fromUser, t) ->
             contents.put(JSONObject().put("role", if (fromUser) "user" else "model").put("parts", JSONArray().put(text(t))))
         }
-        val o = JSONObject(generate(key, systemPrompt(c, Settings.adult(ctx)), contents, obj("emotion" to emotionEnum(), "reply" to str()), 0.9))
+        val adult = Settings.adult(ctx) && c.adult
+        val o = JSONObject(generate(key, systemPrompt(c, Settings.adult(ctx)), contents, obj("emotion" to emotionEnum(), "reply" to str()), 0.9, adultChat = adult))
         return Message(false, o.getString("reply").trim(), normalizeEmotion(o.optString("emotion")))
     }
 
@@ -239,7 +246,6 @@ object Gemini {
             Places: plaza, bar (drinks, chatting), cafe (cooking, eating), muelle (fishing), pista (races), and homes: $houses.
             Recent island news: ${Island.log.takeLast(8).joinToString(" | ").ifBlank { "(nothing yet)" }}
             Built places: ${Island.places.filter { it.key.startsWith("build:") }.joinToString { it.label }.ifBlank { "none" }}. Island treasury: ${Island.treasury} coins.
-            ${if (Island.orders.isEmpty()) "" else "THE PLAYER ORDERS THIS TO HAPPEN NOW (top priority, show it clearly in the first scene): " + Island.orders.joinToString(" / ")}
             ${special ?: ""}
             Lore: these characters may come from games, anime or books. If they know each other in their original story, they act
             with that shared history from the start (and you may set the matching label: familia, amigos, rivales, pareja…).
