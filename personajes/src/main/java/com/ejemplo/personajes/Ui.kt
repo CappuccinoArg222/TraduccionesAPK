@@ -430,6 +430,8 @@ private fun Edit(id: String, onBack: () -> Unit, onDeleted: () -> Unit) {
     var confirm by remember { mutableStateOf<String?>(null) } // "chat", "memory" o "delete"
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { Characters.addImages(ctx, c, it) }
 
+    val images = remember(version) { c.images() }
+
     fun save() {
         c.name = name.trim().ifEmpty { c.name }; c.tagline = tagline; c.personality = personality; c.speech = speech
         c.background = background; c.relationship = relationship; c.likes = likes; c.greeting = greeting; c.userName = userName.trim()
@@ -454,7 +456,6 @@ private fun Edit(id: String, onBack: () -> Unit, onDeleted: () -> Unit) {
 
         Section("🎭 Imágenes por emoción")
         Text("Tocá una emoción para elegir qué imagen muestra.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
-        val images = remember(version) { c.images() }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(EMOTIONS) { e ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { choosingFor = e }) {
