@@ -10,6 +10,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Sound.load(this)
+        Islands.init(this)
+        Gemini.ctx = applicationContext
         setContent { CozyTheme { App() } }
     }
 

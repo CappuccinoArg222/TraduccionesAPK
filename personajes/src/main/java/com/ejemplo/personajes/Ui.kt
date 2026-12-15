@@ -117,6 +117,7 @@ private sealed interface Screen {
     data class Chat(val id: String) : Screen
     data class Edit(val id: String) : Screen
     data class Images(val id: String) : Screen
+    data object Islands : Screen
     data object Island : Screen
     data object Fishing : Screen
 }
@@ -125,12 +126,13 @@ private sealed interface Screen {
 fun App() {
     var screen by remember { mutableStateOf<Screen>(Screen.Library) }
     when (val s = screen) {
-        Screen.Library -> Library(onCreate = { screen = Screen.Create }, onOpen = { screen = Screen.Chat(it) }, onIsland = { screen = Screen.Island })
+        Screen.Library -> Library(onCreate = { screen = Screen.Create }, onOpen = { screen = Screen.Chat(it) }, onIsland = { screen = Screen.Islands })
         Screen.Create -> Create(onBack = { screen = Screen.Library }, onDone = { screen = Screen.Chat(it) })
         is Screen.Chat -> Chat(s.id, onBack = { screen = Screen.Library }, onEdit = { screen = Screen.Edit(s.id) })
         is Screen.Edit -> Edit(s.id, onBack = { screen = Screen.Chat(s.id) }, onDeleted = { screen = Screen.Library }, onSearch = { screen = Screen.Images(s.id) })
         is Screen.Images -> ImageSearch(Characters.get(LocalContext.current, s.id), onBack = { screen = Screen.Edit(s.id) })
-        Screen.Island -> IslandScreen(onBack = { screen = Screen.Library }, onChat = { screen = Screen.Chat(it) }, onFish = { screen = Screen.Fishing })
+        Screen.Islands -> IslandsScreen(onBack = { screen = Screen.Library }, onOpen = { screen = Screen.Island })
+        Screen.Island -> IslandScreen(onBack = { screen = Screen.Islands }, onChat = { screen = Screen.Chat(it) }, onFish = { screen = Screen.Fishing })
         Screen.Fishing -> FishingGame(onBack = { screen = Screen.Island })
     }
 }
@@ -183,8 +185,8 @@ private fun Library(onCreate: () -> Unit, onOpen: (String) -> Unit, onIsland: ()
                 ) {
                     Box(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(Color(0xFF1E88C9), Color(0xFF7BC96F))), RoundedCornerShape(20.dp)).padding(18.dp)) {
                         Column {
-                            Text("🏝️ Ir a la isla", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Color.White)
-                            Text("Mirá cómo viven, se hacen amigos, pelean y se enamoran", fontSize = 13.sp, color = Color.White.copy(alpha = 0.9f))
+                            Text("🏝️ Mis islas", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Color.White)
+                            Text("Llevalos a vivir: se hacen amigos, pelean, se enamoran, trabajan y construyen", fontSize = 13.sp, color = Color.White.copy(alpha = 0.9f))
                         }
                     }
                 }
@@ -200,6 +202,21 @@ private fun Library(onCreate: () -> Unit, onOpen: (String) -> Unit, onIsland: ()
                             visualTransformation = PasswordVisualTransformation(),
                             shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
                         )
+                        var otherUrl by remember { mutableStateOf(Settings.otherUrl(ctx)) }
+                        var otherModel by remember { mutableStateOf(Settings.otherModel(ctx)) }
+                        Text("¿Otra IA? (compatible con OpenAI: OpenRouter, LM Studio, Ollama…). Si completás esto, la clave de arriba se usa para esa IA.", fontSize = 13.sp)
+                        OutlinedTextField(otherUrl, { otherUrl = it; Settings.setOther(ctx, it, otherModel) }, placeholder = { Text("https://openrouter.ai/api/v1") },
+                            singleLine = true, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(otherModel, { otherModel = it; Settings.setOther(ctx, otherUrl, it) }, placeholder = { Text("Modelo (ej: nombre-del-modelo)") },
+                            singleLine = true, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
+                        var adult by remember { mutableStateOf(Settings.adult(ctx)) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("🔞 Contenido +18", fontWeight = FontWeight.SemiBold)
+                                Text("Solo con personajes marcados como adultos en Personalizar. Nunca contenido sexual con menores.", fontSize = 12.sp)
+                            }
+                            androidx.compose.material3.Switch(adult, { adult = it; Settings.setAdult(ctx, it) })
+                        }
                     }
                 }
             }
@@ -521,6 +538,11 @@ private fun Edit(id: String, onBack: () -> Unit, onDeleted: () -> Unit, onSearch
         Field("Gustos", likes, { likes = it })
         Field("Saludo inicial", greeting, { greeting = it })
         Field("Cómo te llama a vos", userName, { userName = it }, 1)
+        var adult by remember { mutableStateOf(c.adult) }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { adult = !adult; c.adult = adult }) {
+            androidx.compose.material3.Checkbox(adult, { adult = it; c.adult = it })
+            Text("Es una persona adulta (18+). Solo así puede tener contenido +18.", fontSize = 14.sp)
+        }
 
         Section("💭 Memoria")
         Text("Lo que ${c.name} recuerda de ustedes. Se agrega solo mientras charlan; podés editarlo.", fontSize = 13.sp,

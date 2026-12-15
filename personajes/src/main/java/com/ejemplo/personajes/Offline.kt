@@ -169,7 +169,9 @@ object Offline {
             return Scene("casa:${a.name}", listOf(a.name), "💤 a dormir", listOf(line(a, "Qué día… a descansar. Zzz…", "neutral", r)), emptyList(), "🌙 ${a.name} se fue a dormir temprano")
         }
         val rel = Island.rel(a.id, b.id)
+        if (Island.coins(a.id) > 450 && r.nextInt(8) == 0) return buildScene(a, b, r)
         val type = when {
+            rel.label == "desconocidos" -> "presentacion"
             rel.label == "pareja" && rel.score < 15 -> "ruptura"
             rel.label in listOf("rivales", "enemigos") || rel.score < -25 -> listOf("pelea", "carrera").pick(r)
             rel.score >= 55 && rel.label !in listOf("pareja", "ex") && r.nextInt(3) == 0 -> "confesion"
@@ -180,7 +182,65 @@ object Offline {
         return build(type, a, b, residents, r)
     }
 
+    private val BUILDS = listOf("🏪" to "Tienda", "🎪" to "Escenario", "🌻" to "Jardín", "⛩️" to "Templo", "🎡" to "Noria", "📚" to "Biblioteca", "🔭" to "Observatorio", "🍰" to "Pastelería")
+
+    private fun buildScene(a: Character, b: Character, r: Random): Scene {
+        val (emoji, name) = BUILDS.filter { (_, n) -> Island.places.none { it.label == "$n de ${a.name}" } }.ifEmpty { BUILDS }.pick(r)
+        val cost = 200 + r.nextInt(5) * 50
+        return Scene("plaza", listOf(a.name, b.name), "🔨 construyendo", listOf(
+            line(a, "¡Voy a construir mi propia ${name.lowercase()}!", "feliz", r),
+            line(b, "¿En serio? ¿Con qué dinero?", "sorprendido", r),
+            line(a, "Ahorré mucho. ¡Ya vas a ver!", "riendo", r),
+        ), listOf(Change(a.name, b.name, 2, "")), "🔨 ${a.name} construyó: $emoji $name", builds = listOf(Build(a.name, "$name de ${a.name}", emoji, cost)))
+    }
+
+    /** Un personaje llega a la isla: los que no lo conocen se presentan, los que sí lo saludan. */
+    fun arrival(c: Character, how: String, residents: List<Character>, r: Random = Random): List<Scene> {
+        val others = residents.filter { it.id != c.id }.shuffled(r).take(3)
+        val lines = mutableListOf(line(c, "¡Hola! ${how.ifBlank { "Acabo de llegar a la isla." }}", "saluda", r))
+        val changes = mutableListOf<Change>()
+        others.forEach { o ->
+            val rel = Island.rel(c.id, o.id)
+            if (rel.label == "desconocidos") {
+                lines += line(o, "¡Bienvenido/a! Soy ${o.name}. ¿Y tú?", "feliz", r)
+                lines += line(c, "Soy ${c.name}. ¡Encantado/a!", "sonrojado", r)
+                changes += Change(c.name, o.name, 5, "conocidos")
+            } else {
+                lines += line(o, if (rel.score >= 0) "¡${c.name}! ¡Qué alegría verte aquí!" else "Ugh… ¿${c.name}? ¿Qué haces aquí?", if (rel.score >= 0) "feliz" else "enojado", r)
+                changes += Change(c.name, o.name, if (rel.score >= 0) 5 else -3, "")
+            }
+        }
+        return listOf(Scene(if ("barco" in plain(how)) "muelle" else "plaza", listOf(c.name) + others.map { it.name }, "🧳 llegada", lines, changes,
+            "🧳 ${c.name} llegó a la isla" + if (how.isNotBlank()) ": $how" else ""))
+    }
+
+    /** Un personaje se va: sus amigos lo extrañan, sus rivales lo festejan; si se va de malas, todo empeora. */
+    fun departure(c: Character, how: String, good: Boolean, residents: List<Character>, r: Random = Random): List<Scene> {
+        val others = residents.filter { it.id != c.id }
+        val lines = mutableListOf(
+            if (good) line(c, "Me voy de la isla… ${how.ifBlank { "Gracias por todo." }} ¡Los voy a extrañar!", "triste", r)
+            else line(c, "¡Me voy de esta isla! ${how.ifBlank { "¡No aguanto más!" }}", "enojado", r),
+        )
+        val changes = mutableListOf<Change>()
+        others.shuffled(r).take(3).forEach { o ->
+            val rel = Island.rel(c.id, o.id)
+            when {
+                rel.score >= 30 && good -> { lines += line(o, "¡No te vayas, ${c.name}! …Cuídate mucho.", "triste", r); changes += Change(c.name, o.name, 5, "") }
+                rel.score >= 30 -> { lines += line(o, "¿Así te vas, ${c.name}? Después de todo…", "triste", r); changes += Change(c.name, o.name, -15, "") }
+                rel.score < 0 -> { lines += line(o, "¡Por fin! La isla va a estar más tranquila.", "riendo", r); changes += Change(c.name, o.name, -5, "") }
+                else -> lines += line(o, "Bueno… suerte, ${c.name}.", "neutral", r)
+            }
+        }
+        return listOf(Scene("muelle", listOf(c.name) + others.take(3).map { it.name }, if (good) "👋 despedida" else "💢 se va enojado",
+            lines, changes, (if (good) "👋 " else "💢 ") + "${c.name} se fue de la isla" + if (how.isNotBlank()) ": $how" else ""))
+    }
+
     private fun build(type: String, a: Character, b: Character, residents: List<Character>, r: Random): Scene = when (type) {
+        "presentacion" -> Scene("plaza", listOf(a.name, b.name), "🤝 presentándose", listOf(
+            line(a, "Hola… creo que no nos conocemos. Soy ${a.name}.", "saluda", r),
+            line(b, "¡Mucho gusto! Yo soy ${b.name}.", "feliz", r),
+            line(a, "¿Hace mucho que vives aquí?", "pensativo", r),
+        ), listOf(Change(a.name, b.name, 6, "conocidos")), "🤝 ${a.name} y ${b.name} se conocieron")
         "pelea" -> Scene("plaza", listOf(a.name, b.name), "💢 discusión", listOf(
             line(a, "¡Tú otra vez, ${b.name}! ¡Siempre arruinas todo!", "enojado", r),
             line(b, "¿Yo? ¡Mírate al espejo, ${a.name}!", "enojado", r),
@@ -192,24 +252,28 @@ object Offline {
                 line(b, "¡Prepárate para perder!", "feliz", r),
                 line(win, "¡Gané! ¡Soy la más rápida de la isla!", "riendo", r),
                 line(lose, "¡Exijo la revancha!", "enojado", r),
-            ), listOf(Change(a.name, b.name, r.nextInt(-4, 7), "")), "🏁 ${win.name} le ganó una carrera a ${lose.name}") }
+            ), listOf(Change(a.name, b.name, r.nextInt(-4, 7), "")), "🏁 ${win.name} le ganó una carrera a ${lose.name} y se llevó 30 monedas",
+                money = listOf(Money(win.name, 30, "premio"), Money(lose.name, -10, "inscripción"))) }
         "pesca" -> { val fish = rollFish(r.nextInt(100))
             Scene("muelle", listOf(a.name, b.name), "🎣 pescando", listOf(
                 line(a, "Shh… creo que algo está picando…", "pensativo", r),
                 line(b, "¡Tira, tira!", "sorprendido", r),
                 line(a, "¡Saqué ${fish.first} ${fish.second}!", "feliz", r),
-            ), listOf(Change(a.name, b.name, 5, "")), "🎣 ${a.name} pescó ${fish.first} ${fish.second} junto a ${b.name}") }
+            ), listOf(Change(a.name, b.name, 5, "")), "🎣 ${a.name} pescó ${fish.first} ${fish.second} y se lo vendió a ${b.name}",
+                trades = listOf(Trade(a.name, b.name, "${fish.first} ${fish.second}", 15 + r.nextInt(30)))) }
         "cocina" -> { val good = r.nextInt(4) != 0; val dish = listOf("ramen", "pastel de fresa", "curry", "panqueques", "sopa de hongos").pick(r)
             Scene("cafe", listOf(a.name, b.name), "🍳 cocinando", listOf(
                 line(a, "¡Te preparé $dish, ${b.name}!", "feliz", r),
                 if (good) line(b, "¡Mmm! ¡Está delicioso!", "feliz", r) else line(b, "…¿Esto es comestible?", "asustado", r),
                 if (good) line(a, "¡Sabía que te iba a gustar!", "sonrojado", r) else line(a, "¡Oye! ¡Me esforcé mucho!", "triste", r),
-            ), listOf(Change(a.name, b.name, if (good) 8 else -4, "")), if (good) "🍳 El $dish de ${a.name} fue un éxito" else "🍳 El $dish de ${a.name} fue un desastre") }
+            ), listOf(Change(a.name, b.name, if (good) 8 else -4, "")), if (good) "🍳 El $dish de ${a.name} fue un éxito" else "🍳 El $dish de ${a.name} fue un desastre",
+                money = listOf(Money(a.name, -20, "ingredientes"))) }
         "bar" -> Scene("bar", listOf(a.name, b.name), "🍹 en el bar", listOf(
             line(a, "Salud, ${b.name}. Por otro día en la isla.", "feliz", r),
             line(b, "¡Salud! ¿Sabes qué? Me caes bien.", "riendo", r),
             line(a, "Jeje… tú también.", "sonrojado", r),
-        ), listOf(Change(a.name, b.name, 6, "")), "🍹 ${a.name} y ${b.name} charlaron hasta tarde en el bar")
+        ), listOf(Change(a.name, b.name, 6, "")), "🍹 ${a.name} y ${b.name} charlaron hasta tarde en el bar",
+            money = listOf(Money(a.name, -15, "tragos"), Money(b.name, -15, "tragos")))
         "confesion" -> { val yes = Island.rel(a.id, b.id).score >= 70 || r.nextBoolean()
             Scene("plaza", listOf(a.name, b.name), "💌 confesión", listOf(
                 line(a, "${b.name}… hay algo que quiero decirte desde hace tiempo.", "sonrojado", r),
@@ -230,7 +294,8 @@ object Offline {
         "fiesta" -> { val guests = residents.shuffled(r).take(4)
             Scene("plaza", guests.map { it.name }, "🎉 fiesta", guests.mapIndexed { i, g ->
                 line(g, listOf("¡Que empiece la fiesta! 🎉", "¡Esta canción me encanta!", "¡Brindemos por la isla!", "¡Nadie se va hasta el amanecer!")[i % 4], if (i % 2 == 0) "feliz" else "riendo", r)
-            }, guests.zipWithNext { x, y -> Change(x.name, y.name, 5, "") }, "🎉 Hubo una fiesta en la plaza con ${guests.joinToString { it.name }}") }
+            }, guests.zipWithNext { x, y -> Change(x.name, y.name, 5, "") }, "🎉 ${guests.first().name} organizó una fiesta con ${guests.drop(1).joinToString { it.name }}",
+                money = listOf(Money(guests.first().name, -60, "fiesta"))) }
         else -> Scene("plaza", listOf(a.name, b.name), "💬 charlando", listOf(
             line(a, "¡Hola, ${b.name}! ¿Qué tal tu día?", "saluda", r),
             line(b, listOf("Bastante bien, ¿y el tuyo?", "Algo aburrido… ¿hacemos algo?", "¡Genial! Hoy vi un pez enorme.").pick(r), "feliz", r),
@@ -250,12 +315,14 @@ object Offline {
             Regex("termin|separ|rompe|cortan").containsMatchIn(o) -> "ruptura"
             Regex("confies|enamor|novi|pareja|declar|beso").containsMatchIn(o) -> "confesion"
             Regex("cita").containsMatchIn(o) -> "cita"
+            Regex("constru|edific").containsMatchIn(o) -> "construir"
             Regex("pesc").containsMatchIn(o) -> "pesca"
             Regex("carrera|corr").containsMatchIn(o) -> "carrera"
             Regex("cocin|comida|cena|almuerzo").containsMatchIn(o) -> "cocina"
             Regex("bar|tomar|trago|beber").containsMatchIn(o) -> "bar"
             else -> null
         }
+        if (type == "construir") return buildScene(a, b, r)
         if (type != null && b != a) return build(type, a, b, cast, r).let {
             // Una confesión ordenada siempre sale bien.
             if (type == "confesion") Scene(it.place, it.who, it.activity, it.lines.dropLast(1) + line(b, "…Yo también siento lo mismo.", "sonrojado", r),

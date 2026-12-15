@@ -70,6 +70,8 @@ class FishTest {
 }
 
 class OfflineTest {
+    init { Islands.use(IslandData(Files.createTempFile("isla", ".json").toFile().apply { delete() })) }
+
     private fun char(name: String, personality: String) = Character(Files.createTempDirectory("pj").toFile()).apply {
         this.name = name; this.personality = personality; userName = "Liam"
     }
@@ -104,6 +106,42 @@ class OfflineTest {
         val scenes = Offline.scenes(listOf(a, b), night = false, orders = listOf("Mona y Ganyu se enamoran"), r = kotlin.random.Random(2))
         assertEquals(3, scenes.size)
         assertEquals("pareja", scenes[0].changes.single().label)
+        val arrival = Offline.arrival(char("Sacarosa", "tímida"), "llega en barco", listOf(a, b), kotlin.random.Random(3)).single()
+        assertEquals("muelle", arrival.place)
+        assertTrue(arrival.changes.all { it.label == "conocidos" }) // no se conocían: se presentan
         scenes.forEach { s -> assertTrue(s.who.all { it in listOf("Mona", "Ganyu") }); assertTrue(s.lines.isNotEmpty()) }
+    }
+}
+
+class PixelTest {
+    @Test
+    fun contornoYTransparencia() {
+        // 1×1 rojo opaco → 3×3 con el rojo al centro y contorno alrededor (sin esquinas).
+        val out = posterize(intArrayOf(0xFFFF0000.toInt()), 1, 1)
+        val outline = 0xFF1A1426.toInt()
+        assertEquals(9, out.size)
+        assertEquals(0xFF, out[4] ushr 24)
+        assertEquals(outline, out[1]); assertEquals(outline, out[3]); assertEquals(outline, out[5]); assertEquals(outline, out[7])
+        assertEquals(0, out[0])
+        // Semitransparente → no se dibuja.
+        assertEquals(0, posterize(intArrayOf(0x40FFFFFF), 1, 1)[4])
+    }
+}
+
+class EconomyTest {
+    @Test
+    fun dineroVentasYConstrucciones() {
+        val isl = IslandData(Files.createTempFile("isla", ".json").toFile().apply { delete() })
+        val ids = mapOf("Mona" to "m", "Ganyu" to "g")
+        val s = Scene("plaza", listOf("Mona", "Ganyu"), "", emptyList(), emptyList(), "",
+            money = listOf(Money("Mona", -20, "tragos")),
+            trades = listOf(Trade("Mona", "Ganyu", "🐟", 30)),
+            builds = listOf(Build("Ganyu", "Tienda", "🏪", 200)))
+        isl.applyEconomy(s) { ids[it] }
+        assertEquals(300 - 20 + 30, isl.coins("m"))
+        assertEquals(300 - 30 - 200, isl.coins("g"))
+        assertEquals(1000 + 20, isl.treasury)
+        assertEquals(listOf("🐟"), isl.items["g"])
+        assertTrue(isl.places.any { it.label == "Tienda" && it.emoji == "🏪" })
     }
 }

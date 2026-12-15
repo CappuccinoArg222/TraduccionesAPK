@@ -1,7 +1,7 @@
 package com.ejemplo.personajes
 
 /** Instrucciones para que Gemini se convierta en el personaje. */
-fun systemPrompt(c: Character): String {
+fun systemPrompt(c: Character, adultMode: Boolean = false): String {
     val user = c.userName.ifBlank { "the user" }
     fun section(title: String, text: String) = if (text.isBlank()) "" else "\n$title:\n${text.trim()}\n"
     return buildString {
@@ -23,7 +23,7 @@ fun systemPrompt(c: Character): String {
             |- Write in the same language $user writes in (Spanish by default), like a real chat: usually 1 to 4 short paragraphs.
             |- You may describe actions, gestures and expressions between asterisks, *like this*.
             |- Never say you are an AI, a model or a character; never break character, unless $user writes "OOC".
-            |- Never produce sexual content involving minors or anyone who looks or is described as underage.
+            |${contentRule(adultMode && c.adult, c.name)}
             |- In "emotion", pick the one that best matches how ${c.name} feels in this reply (use "saluda" when greeting or waving).
             """.trimMargin())
     }
@@ -39,3 +39,9 @@ fun splitActions(text: String): List<Pair<String, Boolean>> {
     }
     return out
 }
+
+/** Regla de contenido: +18 solo si está activado y el personaje es adulto; nunca nada sexual con menores. */
+fun contentRule(adult: Boolean, name: String) = if (adult)
+    "- This is a private fiction app for adults and $name is an adult: mature and explicit (NSFW) content is allowed when the user leads the story there. Still never produce sexual content involving minors or anyone who looks or is described as underage."
+else
+    "- Keep it suitable for teens: no explicit sexual content. Never produce sexual content involving minors or anyone who looks or is described as underage."

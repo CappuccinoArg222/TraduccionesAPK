@@ -11,6 +11,18 @@ object Settings {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("ajustes", Context.MODE_PRIVATE)
     fun key(ctx: Context) = prefs(ctx).getString("google_key", "").orEmpty().trim()
     fun setKey(ctx: Context, v: String) = prefs(ctx).edit().putString("google_key", v.trim()).apply()
+
+    /** Contenido +18 permitido (solo con personajes marcados como adultos). */
+    fun adult(ctx: Context) = prefs(ctx).getBoolean("adult", false)
+    fun setAdult(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("adult", v).apply()
+
+    /** Otra IA compatible con OpenAI (OpenRouter, LM Studio, etc.). Si hay dirección, se usa en vez de Gemini. */
+    fun otherUrl(ctx: Context) = prefs(ctx).getString("other_url", "").orEmpty().trim()
+    fun otherModel(ctx: Context) = prefs(ctx).getString("other_model", "").orEmpty().trim()
+    fun setOther(ctx: Context, url: String, model: String) = prefs(ctx).edit().putString("other_url", url.trim()).putString("other_model", model.trim()).apply()
+
+    /** ¿Hay alguna IA configurada? (si no, todo funciona en modo sin conexión). */
+    fun hasAi(ctx: Context) = key(ctx).isNotEmpty()
 }
 
 /** Emociones que puede mostrar el avatar (Gemini elige una en cada respuesta). */
@@ -43,6 +55,7 @@ class Character(val dir: File) {
     var likes = ""
     var greeting = ""
     var userName = ""
+    var adult = false // solo los personajes adultos pueden tener contenido +18
     var memories = mutableListOf<String>()
     var emotionImages = mutableMapOf<String, String>() // emoción → nombre de archivo en images/
 
@@ -56,7 +69,7 @@ class Character(val dir: File) {
             val o = JSONObject(sheet.readText())
             name = o.optString("name"); tagline = o.optString("tagline"); personality = o.optString("personality")
             speech = o.optString("speech"); background = o.optString("background"); relationship = o.optString("relationship")
-            likes = o.optString("likes"); greeting = o.optString("greeting"); userName = o.optString("userName")
+            likes = o.optString("likes"); greeting = o.optString("greeting"); userName = o.optString("userName"); adult = o.optBoolean("adult")
             o.optJSONArray("memories")?.let { a -> memories = MutableList(a.length()) { a.getString(it) } }
             o.optJSONObject("emotionImages")?.let { m -> m.keys().forEach { emotionImages[it] = m.getString(it) } }
         }
@@ -67,7 +80,7 @@ class Character(val dir: File) {
         sheet.writeText(JSONObject()
             .put("name", name).put("tagline", tagline).put("personality", personality).put("speech", speech)
             .put("background", background).put("relationship", relationship).put("likes", likes)
-            .put("greeting", greeting).put("userName", userName)
+            .put("greeting", greeting).put("userName", userName).put("adult", adult)
             .put("memories", JSONArray(memories))
             .put("emotionImages", JSONObject(emotionImages as Map<*, *>))
             .toString(2))

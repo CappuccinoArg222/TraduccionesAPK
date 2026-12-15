@@ -1,19 +1,23 @@
 package com.ejemplo.personajes
 
+import android.graphics.Bitmap
 import android.graphics.Paint
-import android.text.Layout
-import android.text.StaticLayout
-import android.text.TextPaint
+import android.graphics.Typeface
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,17 +31,18 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -45,25 +50,27 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,409 +82,594 @@ import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** Un habitante caminando por la isla. Posiciones en fracciones (0..1) del terreno de la isla. */
+private val Pixel = FontFamily.Monospace
+
+// ===================== Lista de islas =====================
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun IslandsScreen(onBack: () -> Unit, onOpen: () -> Unit) {
+    BackHandler(onBack = onBack)
+    var version by remember { mutableIntStateOf(0) }
+    val islands = remember(version) { Islands.all() }
+    var creating by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<IslandData?>(null) }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        floatingActionButton = { ExtendedFloatingActionButton(onClick = { creating = true }, text = { Text("Nueva isla") }, icon = { Text("🏝️") }) },
+    ) { pad ->
+        LazyColumn(Modifier.fillMaxSize().padding(pad).statusBarsPadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onBack) { Text("‹") }
+                    Text("Mis islas 🏝️", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                }
+                Text("Cada isla tiene sus habitantes, su reloj y su propia historia. Mantené apretada una para borrarla.", fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
+            }
+            items(islands, key = { it.id }) { isl ->
+                Card(
+                    Modifier.fillMaxWidth().combinedClickable(onClick = { Islands.open(isl); onOpen() }, onLongClick = { deleting = isl }),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E3A5F)),
+                ) {
+                    Column(Modifier.padding(18.dp)) {
+                        Text("🏝️ ${isl.name}", fontFamily = Pixel, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Color.White)
+                        Text("${isl.clock()} · ${isl.residents.size} habitantes · 💰 ${isl.treasury}", fontFamily = Pixel, fontSize = 13.sp, color = Color.White.copy(alpha = 0.8f))
+                        isl.log.lastOrNull()?.let { Text(it, fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f), maxLines = 1) }
+                    }
+                }
+            }
+        }
+    }
+    if (creating) {
+        var name by remember { mutableStateOf("Isla ${islands.size + 1}") }
+        AlertDialog(
+            onDismissRequest = { creating = false },
+            title = { Text("Nueva isla 🏝️") },
+            text = { OutlinedTextField(name, { name = it }, label = { Text("Nombre") }, singleLine = true) },
+            confirmButton = { Button(onClick = { Islands.open(Islands.create(name.trim().ifEmpty { "Isla" })); creating = false; onOpen() }) { Text("Crear") } },
+            dismissButton = { TextButton(onClick = { creating = false }) { Text("Cancelar") } },
+        )
+    }
+    deleting?.let { isl ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("¿Borrar ${isl.name}?") },
+            text = { Text("Se pierde toda su historia, relaciones, dinero y construcciones. Los personajes no se borran.") },
+            confirmButton = { Button(onClick = { Islands.delete(isl); deleting = null; version++ }) { Text("Borrar") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } },
+        )
+    }
+}
+
+// ===================== La isla =====================
+
+/** Un habitante caminando. Posiciones en fracciones (0..1) del terreno. */
 private class Actor(val c: Character, var x: Float, var y: Float) {
     var tx = x
     var ty = y
-    var sprite: Sprite? = null
-    var bubble: String? = null
-    var emotion = "neutral"
+    var frames: Pair<Bitmap, Bitmap>? = null
+    var talking = false
     var activity: String? = null
     var sleeping = false
+    var leaving = false
     var flip = false
     var phase = 0f
-    var particle: String? = null
-    var particleAge = 9f
     val arrived get() = hypot(tx - x, ty - y) < 0.01f
 }
 
-private fun islandRect(w: Float, h: Float) = Rect(w * 0.04f, h * 0.17f, w * 0.96f, h * 0.84f)
+/** Llegada o salida pedida por el jugador. */
+private class Event(val arrive: Boolean, val c: Character, val how: String, val good: Boolean)
 
-private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textAlign = Paint.Align.CENTER }
-private val bubblePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2B2440.toInt() }
+private class Talk(val c: Character, val text: String, val emotion: String)
 
-/** Colores del pasto y la arena según la paleta elegida. */
-private fun grassOf(p: String) = when (p) { "otoño" -> Color(0xFFD9A35F); "nieve" -> Color(0xFFE9F2FA); else -> Color(0xFF7BC96F) }
-private fun sandOf(p: String) = when (p) { "otoño" -> Color(0xFFE8C9A0); "nieve" -> Color(0xFFCFDDEB); else -> Color(0xFFF3DFA2) }
+private val namePaint = Paint().apply { color = android.graphics.Color.WHITE; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER }
+private val nameShadow = Paint(namePaint).apply { color = 0xFF1A1426.toInt() }
+private val rectPaint = Paint().apply { isAntiAlias = false }
+private val sleepPaint = Paint(pixelPaint).apply { colorFilter = android.graphics.PorterDuffColorFilter(0x88101830.toInt(), android.graphics.PorterDuff.Mode.SRC_ATOP) }
+
+/** Del terreno (fracciones) a la grilla de pixel art. */
+private fun gx(x: Float) = (0.04f + x * 0.92f) * PIXEL_W
+private fun gy(y: Float, gh: Int) = (0.16f + y * 0.68f) * gh
 
 @Composable
 fun IslandScreen(onBack: () -> Unit, onChat: (String) -> Unit, onFish: () -> Unit) {
     BackHandler(onBack = onBack)
     val ctx = LocalContext.current
-    val density = LocalDensity.current.density
-    remember { Island.load(ctx); true }
+    val isl = remember { Island }
     val all = remember { Characters.all(ctx) }
     val actors = remember { mutableStateListOf<Actor>() }
+    val events = remember { mutableStateListOf<Event>() }
+    val queue = remember { ArrayDeque<Scene>() }
     var frame by remember { mutableLongStateOf(0L) }
-    var night by remember { mutableStateOf(Island.isNight()) }
+    var night by remember { mutableStateOf(isl.isNight()) }
     var thinking by remember { mutableStateOf(false) }
     var headline by remember { mutableStateOf<String?>(null) }
+    var talk by remember { mutableStateOf<Talk?>(null) }
     var selected by remember { mutableStateOf<Actor?>(null) }
     var editing by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf<Place?>(null) }
-    var showNews by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<String?>(null) } // news, settings, residents
     var order by remember { mutableStateOf("") }
-    var refreshResidents by remember { mutableStateOf(0) }
-    val queue = remember { ArrayDeque<Scene>() }
+    var speed by remember { mutableIntStateOf(isl.speed) }
+    val sprites = remember { HashMap<String, Bitmap>() }
+    var ground by remember { mutableStateOf<Bitmap?>(null) }
 
-    // Habitantes: la primera vez, todos los personajes viven en la isla.
-    LaunchedEffect(refreshResidents) {
-        if (Island.residents.isEmpty()) { Island.residents += all.map { it.id }; Island.save(ctx) }
-        actors.clear()
-        all.filter { it.id in Island.residents }.forEach { c ->
-            val home = Island.house(c.id, c.name)
-            actors += Actor(c, home.x, home.y).also { a -> a.sprite = withContext(Dispatchers.IO) { loadSprite(c.imageFor("neutral"), 320) } }
-        }
-        Island.save(ctx)
+    suspend fun spawn(c: Character, atDock: Boolean) {
+        val start = if (atDock) isl.places.first { it.key == "muelle" } else isl.house(c.id, c.name)
+        val a = Actor(c, start.x, if (atDock) 0.98f else start.y)
+        a.frames = withContext(Dispatchers.Default) { pixelSpriteOf(c)?.let { it to walkFrame(it) } }
+        actors += a
+    }
+
+    LaunchedEffect(Unit) {
+        all.filter { it.id in isl.residents }.forEach { spawn(it, atDock = false) }
+        isl.save()
     }
     LaunchedEffect(night) { Sound.startMusic(night) }
 
-    // Movimiento: caminan hacia su destino con pasitos.
+    // Reloj de la isla y movimiento.
     LaunchedEffect(Unit) {
         var last = 0L
+        var sinceSave = 0f
         while (true) withFrameNanos { now ->
             val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
             last = now
+            isl.tick(dt)
+            sinceSave += dt
+            if (sinceSave > 10f) { sinceSave = 0f; isl.save() }
             actors.forEach { a ->
                 val dx = a.tx - a.x; val dy = a.ty - a.y
                 val d = hypot(dx, dy)
                 if (d > 0.005f) {
-                    val step = minOf(d, 0.075f * dt)
+                    val step = minOf(d, 0.07f * dt)
                     a.x += dx / d * step; a.y += dy / d * step
-                    a.phase += dt * 10f
+                    a.phase += dt * 8f
                     if (abs(dx) > 0.002f) a.flip = dx < 0
                 } else a.phase = 0f
-                a.particleAge += dt
             }
             frame = now
         }
     }
 
+    fun actorNamed(n: String) = actors.firstOrNull { it.c.name.equals(n.trim(), true) }
+
     fun placeOf(key: String): Place = when {
-        key.startsWith("casa:") -> actors.firstOrNull { it.c.name.equals(key.removePrefix("casa:").trim(), true) }?.let { Island.house(it.c.id, it.c.name) }
-        else -> Island.places.firstOrNull { it.key == key.lowercase() }
-    } ?: Island.places.first()
+        key.startsWith("casa:") -> actorNamed(key.removePrefix("casa:"))?.let { isl.house(it.c.id, it.c.name) }
+        else -> isl.places.firstOrNull { it.key == key.lowercase() || it.label.equals(key, true) }
+    } ?: isl.places.first()
 
     fun wander(a: Actor) {
-        if (Island.isNight()) { val h = Island.house(a.c.id, a.c.name); a.tx = h.x; a.ty = h.y + 0.04f; a.sleeping = true; return }
+        if (a.leaving) return
+        if (isl.isNight()) { val h = isl.house(a.c.id, a.c.name); a.tx = h.x; a.ty = h.y + 0.05f; a.sleeping = true; return }
         a.sleeping = false
-        val p = Island.places.random()
-        a.tx = (p.x + Random.nextFloat() * 0.12f - 0.06f).coerceIn(0.06f, 0.94f)
-        a.ty = (p.y + 0.05f + Random.nextFloat() * 0.06f).coerceIn(0.08f, 0.94f)
+        val p = isl.places.random()
+        a.tx = (p.x + Random.nextFloat() * 0.12f - 0.06f).coerceIn(0.08f, 0.92f)
+        a.ty = (p.y + 0.06f + Random.nextFloat() * 0.05f).coerceIn(0.1f, 0.92f)
     }
 
-    // El director: pide escenas a Gemini y las actúa (caminan al lugar, hablan con globitos, cambian relaciones).
+    /** Actúa una escena: van al lugar, hablan (con su imagen real en el cuadro de diálogo) y la isla cambia. */
+    suspend fun play(scene: Scene) {
+        val cast = scene.who.mapNotNull { actorNamed(it) }
+        if (cast.isEmpty()) return
+        val place = placeOf(scene.place)
+        cast.forEachIndexed { i, a ->
+            val ang = i * 2.1f + 0.5f
+            a.sleeping = false
+            a.tx = (place.x + 0.08f * kotlin.math.cos(ang)).coerceIn(0.06f, 0.94f)
+            a.ty = (place.y + 0.07f + 0.035f * sin(ang)).coerceIn(0.08f, 0.94f)
+        }
+        actors.filter { it !in cast }.forEach(::wander)
+        var waited = 0
+        while (cast.any { !it.arrived } && waited < 80) { delay(100); waited++ }
+        cast.forEach { it.activity = scene.activity.take(2).trim() }
+        for (line in scene.lines) {
+            val a = actorNamed(line.speaker) ?: continue
+            a.talking = true
+            talk = Talk(a.c, line.text, line.emotion)
+            Sound.play(Sound.forEmotion(line.emotion))
+            delay(2400L + line.text.length * 45L)
+            a.talking = false
+        }
+        talk = null
+        for (ch in scene.changes) {
+            val a = actorNamed(ch.a) ?: continue
+            val b = actorNamed(ch.b) ?: continue
+            val r = isl.rel(a.c.id, b.c.id)
+            if (r.change(ch.delta, ch.label.ifBlank { null })) {
+                // Algo importante: que ambos lo recuerden también en el chat.
+                listOf(a to b, b to a).forEach { (x, y) ->
+                    val fresh = Characters.get(ctx, x.c.id)
+                    fresh.memories += "En ${isl.name}, ${y.c.name} y yo ahora somos: ${r.label}."
+                    fresh.save()
+                }
+                Sound.play(if (r.label in listOf("pareja", "amigos", "mejores amigos", "familia")) "heart" else "sad")
+            }
+        }
+        val before = isl.places.size
+        isl.applyEconomy(scene) { n -> actorNamed(n)?.c?.id }
+        if (isl.places.size != before) Sound.play("sparkle")
+        if (scene.news.isNotBlank()) { isl.addNews(scene.news); headline = scene.news }
+        cast.forEach { it.activity = null }
+        isl.save()
+        delay(1500)
+        headline = null
+    }
+
+    // El director: llegadas/salidas primero, después la vida diaria (con IA o sin conexión).
     LaunchedEffect(Unit) {
         while (true) {
-            night = Island.isNight()
-            if (actors.isEmpty()) { delay(1000); continue }
+            night = isl.isNight()
             val key = Settings.key(ctx)
+            val ev = events.firstOrNull()?.also { events.removeAt(0) }
+            if (ev != null) {
+                queue.clear()
+                if (ev.arrive) {
+                    isl.residents += ev.c.id
+                    isl.house(ev.c.id, ev.c.name)
+                    spawn(ev.c, atDock = true)
+                }
+                val residents = actors.map { it.c }
+                val special = if (ev.arrive)
+                    "SPECIAL EVENT (scene 1): ${ev.c.name} arrives on the island right now: \"${ev.how}\". Show the arrival and how each resident reacts according to their history with ${ev.c.name} (canon or island). Residents who don't know ${ev.c.name} introduce themselves. Use changes to set the initial relationship label between ${ev.c.name} and each resident (from canon if they know each other)."
+                else
+                    "SPECIAL EVENT (scene 1): ${ev.c.name} leaves the island right now, ${if (ev.good) "on good terms" else "on bad terms, angry"}: \"${ev.how}\". Show the farewell at the muelle; each resident reacts according to their relationship (friends sad or hurt, rivals glad) and apply the relationship changes. Only write this one scene."
+                thinking = true
+                val scenes = (if (key.isEmpty()) null else runCatching { Gemini.islandScenes(key, residents, night, isl.hour(), special) }.getOrNull()?.take(if (ev.arrive) 2 else 1))
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: if (ev.arrive) Offline.arrival(ev.c, ev.how, residents) else Offline.departure(ev.c, ev.how, ev.good, residents)
+                thinking = false
+                scenes.forEach { play(it) }
+                if (!ev.arrive) {
+                    actorNamed(ev.c.name)?.let { a ->
+                        a.leaving = true
+                        a.tx = isl.places.first { it.key == "muelle" }.x; a.ty = 0.99f
+                        delay(2500)
+                        actors.remove(a)
+                    }
+                    isl.residents.remove(ev.c.id)
+                    isl.places.removeAll { it.key == "casa:${ev.c.id}" }
+                    isl.save()
+                }
+                continue
+            }
+            if (actors.isEmpty()) { delay(800); continue }
             if (queue.isEmpty()) {
                 actors.forEach(::wander)
-                if (Island.orders.isEmpty()) delay(if (key.isEmpty()) 9000 else 2000) // dejarlos pasear un rato
-                thinking = true
-                // Con Gemini las escenas son únicas; sin clave (o si falla) el director sin conexión arma escenas con reglas.
-                val scenes = (if (key.isEmpty()) null else runCatching { Gemini.islandScenes(key, actors.map { it.c }, night, Island.hour()) }.getOrNull())
-                    ?.takeIf { it.isNotEmpty() } ?: Offline.scenes(actors.map { it.c }, night, Island.orders.toList())
-                thinking = false
-                if (scenes.isNotEmpty()) Island.orders.clear()
-                queue.addAll(scenes)
-                if (scenes.isEmpty()) { delay(8000); continue }
-            }
-            val scene = queue.removeFirst()
-            val cast = scene.who.mapNotNull { n -> actors.firstOrNull { it.c.name.equals(n.trim(), true) } }
-            if (cast.isEmpty()) continue
-            val place = placeOf(scene.place)
-            cast.forEachIndexed { i, a ->
-                val ang = i * 2.1f + 0.5f
-                a.sleeping = false
-                a.tx = (place.x + 0.07f * kotlin.math.cos(ang)).coerceIn(0.05f, 0.95f)
-                a.ty = (place.y + 0.06f + 0.04f * sin(ang)).coerceIn(0.06f, 0.95f)
-            }
-            actors.filter { it !in cast }.forEach(::wander)
-            var waited = 0
-            while (cast.any { !it.arrived } && waited < 70) { delay(100); waited++ }
-            cast.forEach { it.activity = scene.activity.take(2).trim() }
-            for (line in scene.lines) {
-                val a = cast.firstOrNull { it.c.name.equals(line.speaker.trim(), true) } ?: actors.firstOrNull { it.c.name.equals(line.speaker.trim(), true) } ?: continue
-                a.bubble = line.text
-                a.emotion = line.emotion
-                a.particle = EMOTION_EMOJI[line.emotion]
-                a.particleAge = 0f
-                // Cambiar a la imagen de esa emoción mientras habla.
-                a.sprite = withContext(Dispatchers.IO) { loadSprite(a.c.imageFor(line.emotion), 320) } ?: a.sprite
-                Sound.play(Sound.forEmotion(line.emotion))
-                delay(2200L + line.text.length * 40L)
-                a.bubble = null
-            }
-            for (ch in scene.changes) {
-                val a = actors.firstOrNull { it.c.name.equals(ch.a.trim(), true) } ?: continue
-                val b = actors.firstOrNull { it.c.name.equals(ch.b.trim(), true) } ?: continue
-                val r = Island.rel(a.c.id, b.c.id)
-                if (r.change(ch.delta, ch.label.ifBlank { null })) {
-                    // Algo importante pasó: que ambos lo recuerden también en el chat.
-                    listOf(a to b, b to a).forEach { (x, y) ->
-                        val fresh = Characters.get(ctx, x.c.id)
-                        fresh.memories += "En la isla, ${y.c.name} y yo ahora somos: ${r.label}."
-                        fresh.save()
-                    }
-                    Sound.play(if (r.label in listOf("pareja", "amigos", "mejores amigos")) "heart" else "sad")
+                if (isl.orders.isEmpty()) {
+                    var waitMs = if (key.isEmpty()) 9000 else 3000 // dejarlos pasear un rato
+                    while (waitMs > 0 && events.isEmpty() && isl.orders.isEmpty()) { delay(250); if (speed != 0) waitMs -= 250 }
+                    if (events.isNotEmpty()) continue
                 }
+                thinking = true
+                val scenes = (if (key.isEmpty()) null else runCatching { Gemini.islandScenes(key, actors.map { it.c }, night, isl.hour()) }.getOrNull())
+                    ?.takeIf { it.isNotEmpty() } ?: Offline.scenes(actors.map { it.c }, night, isl.orders.toList())
+                thinking = false
+                isl.orders.clear()
+                queue.addAll(scenes)
             }
-            if (scene.news.isNotBlank()) { Island.addNews(ctx, scene.news); headline = scene.news }
-            cast.forEach { it.activity = null }
-            Island.save(ctx)
-            delay(1500)
-            headline = null
+            queue.removeFirstOrNull()?.let { play(it) }
         }
     }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0B1730))) {
         Canvas(
-            Modifier.fillMaxSize()
-                .pointerInput(editing) {
-                    if (editing) detectDragGestures(
-                        onDragStart = { pos ->
-                            val r = islandRect(size.width.toFloat(), size.height.toFloat())
-                            dragging = Island.places.minByOrNull { hypot(r.left + it.x * r.width - pos.x, r.top + it.y * r.height - pos.y) }
-                                ?.takeIf { hypot(r.left + it.x * r.width - pos.x, r.top + it.y * r.height - pos.y) < 80 * density }
-                        },
-                        onDragEnd = { dragging = null; Island.save(ctx) },
-                    ) { _, d ->
-                        val r = islandRect(size.width.toFloat(), size.height.toFloat())
-                        dragging?.let { it.x = (it.x + d.x / r.width).coerceIn(0.06f, 0.94f); it.y = (it.y + d.y / r.height).coerceIn(0.08f, 0.92f) }
-                    } else detectTapGestures { pos ->
-                        val r = islandRect(size.width.toFloat(), size.height.toFloat())
-                        val hit = actors.minByOrNull { hypot(r.left + it.x * r.width - pos.x, r.top + it.y * r.height - pos.y - 30 * density) }
-                        val hitDist = hit?.let { hypot(r.left + it.x * r.width - pos.x, r.top + it.y * r.height - pos.y - 30 * density) } ?: Float.MAX_VALUE
-                        val dock = Island.places.first { it.key == "muelle" }
-                        when {
-                            hitDist < 50 * density -> { selected = hit; Sound.play("pop") }
-                            hypot(r.left + dock.x * r.width - pos.x, r.top + dock.y * r.height - pos.y) < 45 * density -> onFish()
-                            else -> selected = null
-                        }
+            Modifier.fillMaxSize().pointerInput(editing) {
+                val scale = size.width / PIXEL_W.toFloat()
+                val gh = (size.height / scale).toInt()
+                fun screenOf(x: Float, y: Float) = Offset(gx(x) * scale, gy(y, gh) * scale)
+                if (editing) detectDragGestures(
+                    onDragStart = { pos -> dragging = isl.places.minByOrNull { (screenOf(it.x, it.y) - pos).getDistance() }?.takeIf { (screenOf(it.x, it.y) - pos).getDistance() < 24 * scale } },
+                    onDragEnd = { dragging = null; isl.save() },
+                ) { _, d ->
+                    dragging?.let { it.x = (it.x + d.x / (0.92f * size.width)).coerceIn(0.06f, 0.94f); it.y = (it.y + d.y / (0.68f * gh * scale)).coerceIn(0.08f, 0.92f) }
+                } else detectTapGestures { pos ->
+                    val hit = actors.minByOrNull { (screenOf(it.x, it.y) - Offset(0f, 12 * scale) - pos).getDistance() }
+                    val dist = hit?.let { (screenOf(it.x, it.y) - Offset(0f, 12 * scale) - pos).getDistance() } ?: Float.MAX_VALUE
+                    val dock = isl.places.first { it.key == "muelle" }
+                    when {
+                        dist < 16 * scale -> { selected = hit; Sound.play("pop") }
+                        (screenOf(dock.x, dock.y) - Offset(0f, 4 * scale) - pos).getDistance() < 14 * scale -> onFish()
+                        else -> selected = null
                     }
-                },
+                }
+            },
         ) {
             val t = frame / 1e9f
-            drawIsland(t, night)
-            val r = islandRect(size.width, size.height)
-            // Lugares.
-            Island.places.forEach { p ->
-                val c = Offset(r.left + p.x * r.width, r.top + p.y * r.height)
-                if (night) drawCircle(Brush.radialGradient(listOf(Color(0x66FFD27A), Color.Transparent), c, 70 * density), 70 * density, c)
-                drawParticleText(p.emoji, c.x, c.y + 10 * density, 34 * density, 1f)
-                labelPaint.textSize = 11 * density
-                val label = if (editing) "✥ ${p.label}" else p.label
-                val tw = labelPaint.measureText(label)
-                drawRoundRect(Color.Black.copy(alpha = 0.45f), Offset(c.x - tw / 2 - 6 * density, c.y + 16 * density), Size(tw + 12 * density, 17 * density), CornerRadius(9 * density))
-                drawContext.canvas.nativeCanvas.drawText(label, c.x, c.y + 28.5f * density, labelPaint)
+            val scale = size.width / PIXEL_W
+            val gh = (size.height / scale).toInt()
+            val nc = drawContext.canvas.nativeCanvas
+            val hour = isl.hour()
+            val sunset = !night && hour in 17.5f..20f
+            // Agua con olitas de pixel art.
+            nc.drawColor(when { night -> 0xFF0E2547.toInt(); sunset -> 0xFF4A6FB5.toInt(); else -> 0xFF3BA7E0.toInt() })
+            rectPaint.color = if (night) 0x33FFFFFF else 0x66FFFFFF
+            repeat(26) { i ->
+                val wy = ((i * 37) % gh).toFloat()
+                val wx = (((t * (3 + i % 4) + i * 23) % (PIXEL_W + 10)) - 5).toInt().toFloat()
+                nc.drawRect(wx * scale, wy * scale, (wx + 3 + i % 3) * scale, (wy + 1) * scale, rectPaint)
             }
-            // Personajes, de atrás hacia adelante.
-            actors.sortedBy { it.y }.forEach { a ->
-                val foot = Offset(r.left + a.x * r.width, r.top + a.y * r.height)
-                val h = size.height * 0.12f
-                val step = sin(a.phase)
-                a.sprite?.let { s ->
-                    drawPuppet(s, foot, h, Pose(
-                        y = -abs(step) * 5 * density, rot = step * 4f + if (a.sleeping) 0f else 1.5f * sin(t * 1.7f + a.x * 9),
-                        scaleY = 1f + 0.015f * sin(t * 3f + a.y * 7), headRot = 3f * sin(t * 1.2f + a.x * 5),
-                        flip = a.flip, tint = if (a.sleeping) Color(0x88101830) else Color.Transparent,
-                    ))
-                } ?: drawParticleText("🙂", foot.x, foot.y, h * 0.5f, 1f)
-                labelPaint.textSize = 11 * density
-                drawContext.canvas.nativeCanvas.drawText(a.c.name, foot.x, foot.y + 13 * density, labelPaint)
-                if (a.sleeping) drawParticleText("💤", foot.x + h * 0.25f, foot.y - h - 4 * density - 6 * density * sin(t * 2), 18 * density, 0.9f)
-                a.activity?.let { drawParticleText(it, foot.x - h * 0.35f, foot.y - h * 0.85f, 18 * density, 1f) }
-                if (a.particleAge < 1.4f) a.particle?.let {
-                    drawParticleText(it, foot.x + h * 0.3f, foot.y - h - a.particleAge * 25 * density, 20 * density, 1f - a.particleAge / 1.4f)
+            if (night) {
+                rectPaint.color = 0xCCFFFFFF.toInt()
+                repeat(40) { i -> if (((t * 2 + i) % 3) > 0.6f) { val sx = (i * 53 % PIXEL_W).toFloat(); val sy = (i * 29 % (gh / 6)).toFloat(); nc.drawRect(sx * scale, sy * scale, (sx + 1) * scale, (sy + 1) * scale, rectPaint) } }
+            }
+            // Terreno (se genera una vez por tamaño y estilo).
+            val g = ground?.takeIf { it.width == PIXEL_W && it.height == gh } ?: islandGround(PIXEL_W, gh, isl.palette).also { ground = it }
+            nc.drawPixelBitmap(g, 0f, 0f, scale)
+            // Árboles y flores.
+            listOf(0.08f to 0.2f, 0.92f to 0.22f, 0.04f to 0.52f, 0.96f to 0.55f, 0.3f to 0.95f, 0.7f to 0.93f, 0.5f to 0.08f).forEachIndexed { i, (x, y) ->
+                val b = sprites.getOrPut(if (i % 3 == 2) "flower" else "tree") { pixelArt(if (i % 3 == 2) FLOWER else TREE) }
+                nc.drawPixelBitmap(b, (gx(x) - b.width / 2f).toInt() * scale, (gy(y, gh) - b.height).toInt() * scale, scale)
+            }
+            // Lugares y personajes, de atrás hacia adelante.
+            val drawList = mutableListOf<Pair<Float, () -> Unit>>()
+            isl.places.forEach { p ->
+                val b = sprites.getOrPut(p.key) { spriteFor(p) }
+                drawList += gy(p.y, gh) to {
+                    val x = gx(p.x); val y = gy(p.y, gh)
+                    if (night) { rectPaint.color = 0x44FFD27A; nc.drawCircle(x * scale, (y - b.height / 2f) * scale, 14 * scale, rectPaint) }
+                    nc.drawPixelBitmap(b, (x - b.width / 2f).toInt() * scale, (y - b.height).toInt() * scale, scale)
+                    val label = (if (editing) "✥ " else "") + if (p.key.startsWith("casa:") || p.key.startsWith("build:")) "${p.emoji} ${p.label}" else p.label
+                    namePaint.textSize = 4f * scale; nameShadow.textSize = namePaint.textSize
+                    nc.drawText(label, x * scale + scale * 0.5f, (y + 5) * scale + scale * 0.5f, nameShadow)
+                    nc.drawText(label, x * scale, (y + 5) * scale, namePaint)
                 }
-                a.bubble?.let { drawBubble(it, Offset(foot.x, foot.y - h - 8 * density), size.width * 0.46f, density) }
-                if (a == selected) drawCircle(Color.White.copy(alpha = 0.6f), h * 0.42f, Offset(foot.x, foot.y - h * 0.5f), style = androidx.compose.ui.graphics.drawscope.Stroke(2 * density))
             }
+            actors.forEach { a ->
+                drawList += (gy(a.y, gh) + 0.1f) to {
+                    val walking = a.phase > 0f
+                    val bmp = a.frames?.let { if (walking && sin(a.phase) > 0) it.second else it.first }
+                    val bob = when { walking -> if (sin(a.phase * 2) > 0) 1 else 0; a.talking -> if (sin(t * 10) > 0) 1 else 0; else -> 0 }
+                    val fx = gx(a.x); val fy = gy(a.y, gh)
+                    rectPaint.color = 0x55000000
+                    nc.drawOval((fx - 5) * scale, (fy - 1) * scale, (fx + 5) * scale, (fy + 1) * scale, rectPaint)
+                    if (bmp != null) nc.drawPixelBitmap(bmp, (fx - bmp.width / 2f).toInt() * scale, (fy - bmp.height - bob).toInt() * scale, scale, a.flip, if (a.sleeping) sleepPaint else pixelPaint)
+                    else drawParticleText("🙂", fx * scale, fy * scale, 14 * scale, 1f)
+                    val top = fy - (bmp?.height ?: 20) - bob
+                    namePaint.textSize = 4f * scale; nameShadow.textSize = namePaint.textSize
+                    nc.drawText(a.c.name, fx * scale + scale * 0.5f, (fy + 5) * scale + scale * 0.5f, nameShadow)
+                    nc.drawText(a.c.name, fx * scale, (fy + 5) * scale, namePaint)
+                    val icon = when { a.sleeping -> "💤"; a.talking -> "💬"; else -> a.activity }
+                    icon?.let { drawParticleText(it, (fx + 7) * scale, (top - if (a.sleeping) t * 2 % 3 else 0f) * scale, 7 * scale, 1f) }
+                    if (a == selected) {
+                        rectPaint.color = android.graphics.Color.WHITE; rectPaint.style = Paint.Style.STROKE; rectPaint.strokeWidth = scale
+                        nc.drawRect((fx - 8) * scale, (top - 2) * scale, (fx + 8) * scale, (fy + 2) * scale, rectPaint)
+                        rectPaint.style = Paint.Style.FILL
+                    }
+                }
+            }
+            drawList.sortedBy { it.first }.forEach { it.second() }
+            if (sunset) nc.drawColor(0x33FF7A45)
+            if (night) nc.drawColor(0x550A1030)
         }
 
-        // Barra de arriba.
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹", color = Color.White, fontSize = 22.sp) }
-            Column(Modifier.weight(1f)) {
-                Text("🏝️ ${Island.name}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(
-                    (if (night) "🌙 Noche" else "☀️ Día") + "  ·  " + "%02d:%02d".format(Island.hour().toInt(), ((Island.hour() % 1) * 60).toInt()) +
-                        if (thinking) "  ·  🎬 pensando…" else "",
-                    color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp,
-                )
+        // Barra de arriba: nombre, reloj y control del tiempo.
+        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onBack) { Text("‹", color = Color.White, fontSize = 22.sp) }
+                Column(Modifier.weight(1f)) {
+                    Text("🏝️ ${isl.name}", color = Color.White, fontFamily = Pixel, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text((if (night) "🌙 " else "☀️ ") + isl.clock() + "  💰${isl.treasury}" + if (thinking) "  🎬…" else "",
+                        color = Color.White.copy(alpha = 0.85f), fontFamily = Pixel, fontSize = 12.sp)
+                }
+                TextButton(onClick = { dialog = "residents" }) { Text("👥", fontSize = 20.sp) }
+                TextButton(onClick = { dialog = "news" }) { Text("📰", fontSize = 20.sp) }
+                TextButton(onClick = { dialog = "settings" }) { Text("⚙️", fontSize = 20.sp) }
             }
-            TextButton(onClick = { showNews = true }) { Text("📰", fontSize = 20.sp) }
-            TextButton(onClick = { showSettings = true }) { Text("⚙️", fontSize = 20.sp) }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = 12.dp)) {
+                listOf(0 to "⏸", 1 to "▶", 6 to "⏩", -1 to "🕐 real").forEach { (v, l) ->
+                    PixelChip(l, speed == v) { speed = v; isl.speed = v; isl.save() }
+                }
+                PixelChip("+1h", false) { isl.minutes += 60; night = isl.isNight(); isl.save() }
+            }
         }
         headline?.let {
-            Surface(color = Color(0xEE2B2545), shape = RoundedCornerShape(16.dp), modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp, start = 16.dp, end = 16.dp)) {
-                Text(it, color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), fontSize = 14.sp)
+            Surface(color = Color(0xEE1B1730), shape = RoundedCornerShape(4.dp),
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 96.dp, start = 16.dp, end = 16.dp).border(2.dp, Color.White, RoundedCornerShape(4.dp))) {
+                Text(it, color = Color.White, fontFamily = Pixel, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), fontSize = 13.sp)
             }
         }
-        if (editing) {
-            Button(onClick = { editing = false; Island.save(ctx) }, modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp)) {
-                Text("✓ Listo (arrastrá los lugares)")
+        if (editing) Button(onClick = { editing = false; isl.save() }, modifier = Modifier.align(Alignment.Center)) { Text("✓ Listo (arrastrá los lugares)") }
+        if (actors.isEmpty() && events.isEmpty()) {
+            Surface(color = Color(0xEE1B1730), shape = RoundedCornerShape(8.dp), modifier = Modifier.align(Alignment.Center).padding(32.dp).clickable { dialog = "residents" }) {
+                Text("La isla está vacía 🏝️\n\nTocá 👥 para traer a tus personajes y contar cómo llegan.", color = Color.White, fontFamily = Pixel,
+                    modifier = Modifier.padding(20.dp), fontSize = 14.sp)
             }
         }
 
-        // Abajo: personaje elegido y órdenes del jugador.
+        // Abajo: cuadro de diálogo con la imagen real, personaje elegido y órdenes.
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding().navigationBarsPadding().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            selected?.let { a -> ResidentCard(a, actors, onChat = { onChat(a.c.id) }, onClose = { selected = null }) }
+            talk?.let { DialogBox(it) }
+            selected?.let { a -> ResidentCard(isl, a.c, actors.map { it.c }, onChat = { onChat(a.c.id) }, onClose = { selected = null }) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = order, onValueChange = { order = it }, singleLine = true,
-                    placeholder = { Text("📣 Ordená qué pasa en la isla…") }, shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier.weight(1f).background(Color(0xCC1B1730), RoundedCornerShape(24.dp)),
+                    placeholder = { Text("📣 Ordená qué pasa…", fontFamily = Pixel) }, shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.weight(1f).background(Color(0xDD1B1730), RoundedCornerShape(8.dp)),
                 )
                 Spacer(Modifier.size(8.dp))
                 Button(onClick = {
                     if (order.isNotBlank()) {
-                        Island.orders += order.trim()
-                        queue.clear() // empezar ya con lo que ordenaste
-                        order = ""
+                        isl.orders += order.trim(); queue.clear(); order = ""
                         Sound.play("send")
                         Toast.makeText(ctx, "🎬 ¡Entendido! Ya empieza…", Toast.LENGTH_SHORT).show()
                     }
-                }, shape = CircleShape) { Text("➤") }
+                }, shape = RoundedCornerShape(8.dp)) { Text("➤") }
             }
         }
     }
 
-    if (showNews) AlertDialog(
-        onDismissRequest = { showNews = false },
-        title = { Text("📰 Noticias de ${Island.name}") },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (Island.log.isEmpty()) item { Text("Todavía no pasó nada…") }
-                items(Island.log.reversed()) { Text(it) }
-                if (Island.fish.isNotEmpty()) item { Text("\n🎣 Tu pesca: " + Island.fish.entries.joinToString("  ") { "${it.key}×${it.value}" }) }
-            }
-        },
-        confirmButton = { TextButton(onClick = { showNews = false }) { Text("Cerrar") } },
-    )
-
-    if (showSettings) IslandSettings(all, night, onEditPlaces = { showSettings = false; editing = true; selected = null }) {
-        showSettings = false
-        night = Island.isNight()
-        refreshResidents++
+    when (dialog) {
+        "news" -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text("📰 Historia de ${isl.name}") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isl.log.isEmpty()) item { Text("Todavía no pasó nada…") }
+                    items(isl.log.reversed()) { Text(it, fontSize = 14.sp) }
+                    if (isl.fish.isNotEmpty()) item { Text("\n🎣 Tu pesca: " + isl.fish.entries.joinToString("  ") { "${it.key}×${it.value}" }) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { dialog = null }) { Text("Cerrar") } },
+        )
+        "residents" -> ResidentsDialog(all, actors.map { it.c.id } + events.filter { it.arrive }.map { it.c.id }, onClose = { dialog = null }) { events += it }
+        "settings" -> IslandSettings(isl, night, onEditPlaces = { dialog = null; editing = true; selected = null }) {
+            dialog = null; night = isl.isNight(); ground = null
+        }
     }
 }
 
 @Composable
-private fun ResidentCard(a: Actor, actors: List<Actor>, onChat: () -> Unit, onClose: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun PixelChip(text: String, on: Boolean, onClick: () -> Unit) =
+    Surface(color = if (on) Color(0xFFFF8A70) else Color(0x991B1730), shape = RoundedCornerShape(4.dp), modifier = Modifier.clickable(onClick = onClick)) {
+        Text(text, color = Color.White, fontFamily = Pixel, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+    }
+
+/** Cuadro de diálogo estilo RPG: imagen real del personaje con su emoción + texto que se va escribiendo. */
+@Composable
+private fun DialogBox(t: Talk) {
+    val img by produceState<ImageBitmap?>(null, t.c.id, t.emotion) {
+        value = withContext(Dispatchers.IO) { t.c.imageFor(t.emotion)?.let { decodeSampled(it, 400)?.asImageBitmap() } }
+    }
+    var shown by remember(t) { mutableIntStateOf(0) }
+    LaunchedEffect(t) { while (shown < t.text.length) { delay(22); shown++ } }
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xF01B1730), RoundedCornerShape(6.dp)).border(3.dp, Color.White, RoundedCornerShape(6.dp)).padding(10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(Modifier.size(84.dp, 104.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF2A2245))) {
+            img?.let { Image(it, t.c.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter) }
+        }
+        Spacer(Modifier.size(10.dp))
+        Column {
+            Text("${t.c.name} ${EMOTION_EMOJI[t.emotion].orEmpty()}", color = Color(0xFFFFD27A), fontFamily = Pixel, fontWeight = FontWeight.Bold)
+            Text(t.text.take(shown), color = Color.White, fontFamily = Pixel, fontSize = 14.sp)
+        }
+    }
+}
+
+/** Ficha del habitante: dinero (se puede dar o quitar), cosas, relaciones (editables) y chat. */
+@Composable
+private fun ResidentCard(isl: IslandData, c: Character, residents: List<Character>, onChat: () -> Unit, onClose: () -> Unit) {
+    var coins by remember(c.id) { mutableIntStateOf(isl.coins(c.id)) }
+    var editRel by remember { mutableStateOf<Character?>(null) }
+    var relVersion by remember { mutableIntStateOf(0) }
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xF01B1730)), shape = RoundedCornerShape(6.dp), modifier = Modifier.border(2.dp, Color.White, RoundedCornerShape(6.dp))) {
+        Column(Modifier.padding(12.dp).heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(a.c.name, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text(if (a.sleeping) "💤 durmiendo" else "${EMOTION_EMOJI[a.emotion]} ${a.activity ?: "paseando"}", fontSize = 13.sp)
-                }
+                Text(c.name, fontWeight = FontWeight.Bold, fontFamily = Pixel, fontSize = 18.sp, color = Color.White, modifier = Modifier.weight(1f))
                 TextButton(onClick = onClose) { Text("✕") }
             }
-            actors.filter { it != a }.forEach { o ->
-                val r = Island.rel(a.c.id, o.c.id)
-                Text("${REL_EMOJI[r.label]} ${o.c.name}: ${r.label} (${r.score})", fontSize = 14.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("💰 $coins", fontFamily = Pixel, color = Color(0xFFFFD27A), modifier = Modifier.weight(1f))
+                listOf(-100, -10, 10, 100).forEach { d ->
+                    PixelChip(if (d > 0) "+$d" else "$d", false) { isl.money[c.id] = isl.coins(c.id) + d; coins = isl.coins(c.id); isl.save() }
+                }
             }
-            Button(onClick = onChat, modifier = Modifier.fillMaxWidth()) { Text("💬 Chatear con ${a.c.name}") }
+            isl.items[c.id]?.takeIf { it.isNotEmpty() }?.let { Text("🎒 " + it.joinToString(", "), color = Color.White, fontSize = 13.sp) }
+            relVersion.let { }
+            residents.filter { it.id != c.id }.forEach { o ->
+                val r = isl.rel(c.id, o.id)
+                Text("${REL_EMOJI[r.label]} ${o.name}: ${r.label} (${r.score})  ✏️", color = Color.White, fontSize = 14.sp, modifier = Modifier.clickable { editRel = o })
+            }
+            Button(onClick = onChat, modifier = Modifier.fillMaxWidth()) { Text("💬 Chatear con ${c.name}") }
         }
+    }
+    editRel?.let { o ->
+        val r = isl.rel(c.id, o.id)
+        var label by remember(o.id) { mutableStateOf(r.label) }
+        var score by remember(o.id) { mutableFloatStateOf(r.score.toFloat()) }
+        AlertDialog(
+            onDismissRequest = { editRel = null },
+            title = { Text("${c.name} y ${o.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Por ejemplo, si en su juego son familia, amigos o rivales.", fontSize = 13.sp)
+                    REL_LABELS.chunked(3).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { l -> FilterChip(label == l, { label = l }, { Text("${REL_EMOJI[l]} $l", fontSize = 12.sp) }) } }
+                    }
+                    Text("Afinidad: ${score.toInt()}")
+                    Slider(score, { score = it }, valueRange = -100f..100f)
+                }
+            },
+            confirmButton = { Button(onClick = { r.label = label; r.score = score.toInt(); isl.save(); editRel = null; relVersion++ }) { Text("Guardar") } },
+            dismissButton = { TextButton(onClick = { editRel = null }) { Text("Cancelar") } },
+        )
+    }
+}
+
+/** Traer o sacar personajes, contando cómo llegan o cómo (y de qué humor) se van. */
+@Composable
+private fun ResidentsDialog(all: List<Character>, inIsland: List<String>, onClose: () -> Unit, onEvent: (Event) -> Unit) {
+    var target by remember { mutableStateOf<Character?>(null) }
+    var how by remember { mutableStateOf("") }
+    var good by remember { mutableStateOf(true) }
+    val t = target
+    if (t == null) AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("👥 Habitantes") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (all.isEmpty()) Text("Primero creá personajes en la biblioteca.")
+                all.forEach { c ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(c.name, Modifier.weight(1f))
+                        if (c.id in inIsland) TextButton(onClick = { target = c; how = ""; good = true }) { Text("Sacar 👋") }
+                        else Button(onClick = { target = c; how = "" }) { Text("Traer 🧳") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Cerrar") } },
+    ) else {
+        val arriving = t.id !in inIsland
+        AlertDialog(
+            onDismissRequest = { target = null },
+            title = { Text(if (arriving) "¿Cómo llega ${t.name}?" else "¿Cómo se va ${t.name}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(how, { how = it }, minLines = 2,
+                        placeholder = { Text(if (arriving) "Ej: llega en barco buscando a Ganyu" else "Ej: se muda a Liyue para trabajar") })
+                    if (!arriving) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(good, { good = true }, { Text("😊 De buenas") })
+                        FilterChip(!good, { good = false }, { Text("😠 De malas") })
+                    }
+                }
+            },
+            confirmButton = { Button(onClick = { onEvent(Event(arriving, t, how.trim(), good)); target = null; onClose() }) { Text(if (arriving) "Traer" else "Despedir") } },
+            dismissButton = { TextButton(onClick = { target = null }) { Text("Volver") } },
+        )
     }
 }
 
 @Composable
-private fun IslandSettings(all: List<Character>, night: Boolean, onEditPlaces: () -> Unit, onClose: () -> Unit) {
+private fun IslandSettings(isl: IslandData, night: Boolean, onEditPlaces: () -> Unit, onClose: () -> Unit) {
     val ctx = LocalContext.current
-    var name by remember { mutableStateOf(Island.name) }
-    var mode by remember { mutableStateOf(Island.timeMode) }
-    var palette by remember { mutableStateOf(Island.palette) }
-    val residents = remember { mutableStateListOf<String>().apply { addAll(Island.residents) } }
+    var name by remember { mutableStateOf(isl.name) }
+    var palette by remember { mutableStateOf(isl.palette) }
+    var treasury by remember { mutableIntStateOf(isl.treasury) }
     var music by remember { mutableStateOf(Sound.musicOn) }
     var sfx by remember { mutableStateOf(Sound.sfxOn) }
-    fun save() {
-        Island.name = name.trim().ifEmpty { Island.name }; Island.timeMode = mode; Island.palette = palette
-        Island.residents = residents.toMutableList()
-        Island.save(ctx)
-    }
+    fun save() { isl.name = name.trim().ifEmpty { isl.name }; isl.palette = palette; isl.treasury = treasury; isl.save() }
     AlertDialog(
         onDismissRequest = { save(); onClose() },
         title = { Text("⚙️ Personalizar isla") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Nombre de la isla") }, singleLine = true)
-                Text("Hora", fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("auto" to "Real", "day" to "☀️ Día", "night" to "🌙 Noche").forEach { (k, l) -> FilterChip(mode == k, { mode = k }, { Text(l) }) }
-                }
                 Text("Estilo", fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("tropical" to "🌴", "otoño" to "🍂", "nieve" to "❄️").forEach { (k, l) -> FilterChip(palette == k, { palette = k }, { Text("$l $k") }) }
                 }
-                Text("Habitantes", fontWeight = FontWeight.SemiBold)
-                all.forEach { c ->
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { if (c.id in residents) residents -= c.id else residents += c.id }) {
-                        Checkbox(c.id in residents, { if (it) residents += c.id else residents -= c.id })
-                        Text(c.name)
-                    }
+                Text("💰 Tesoro de la isla: $treasury", fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(-500, -100, 100, 500).forEach { d -> FilterChip(false, { treasury += d }, { Text(if (d > 0) "+$d" else "$d") }) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) { Text("🎵 Música", Modifier.weight(1f)); Switch(music, { music = it; Sound.setMusic(ctx, it, night) }) }
                 Row(verticalAlignment = Alignment.CenterVertically) { Text("🔊 Sonidos", Modifier.weight(1f)); Switch(sfx, { sfx = it; Sound.setSfx(ctx, it) }) }
-                TextButton(onClick = { save(); onEditPlaces() }) { Text("✥ Mover lugares de la isla") }
+                TextButton(onClick = { save(); onEditPlaces() }) { Text("✥ Mover lugares y construcciones") }
             }
         },
         confirmButton = { Button(onClick = { save(); onClose() }) { Text("Guardar") } },
     )
-}
-
-/** Cielo/mar, la isla con su arena y pasto, palmeras, estrellas de noche y el atardecer. */
-private fun DrawScope.drawIsland(t: Float, night: Boolean) {
-    val hour = Island.hour()
-    val sunset = !night && Island.timeMode == "auto" && hour in 17.5f..20f
-    val sea = when {
-        night -> listOf(Color(0xFF0B1D3A), Color(0xFF050B18))
-        sunset -> listOf(Color(0xFFFF9E6D), Color(0xFF3B5BA9))
-        else -> listOf(Color(0xFF7FD3F7), Color(0xFF1E88C9))
-    }
-    drawRect(Brush.verticalGradient(sea))
-    if (night) repeat(60) { i ->
-        val sx = ((i * 73 + 11) % 100) / 100f * size.width
-        val sy = ((i * 37 + 5) % 100) / 100f * size.height
-        drawCircle(Color.White.copy(alpha = 0.3f + 0.4f * abs(sin(t * (0.5f + i % 4 * 0.3f) + i))), 1.2f + i % 3, Offset(sx, sy))
-    }
-    // Olas.
-    repeat(10) { i ->
-        val wy = size.height * (0.1f + i * 0.09f)
-        val wx = ((t * 18 + i * 140) % (size.width + 120)) - 60
-        drawRoundRect(Color.White.copy(alpha = if (night) 0.08f else 0.22f), Offset(wx, wy), Size(50f, 4f), CornerRadius(2f))
-    }
-    val r = islandRect(size.width, size.height)
-    val sand = sandOf(Island.palette)
-    val grass = grassOf(Island.palette)
-    drawOval(Color.White.copy(alpha = 0.25f + 0.1f * sin(t * 1.5f)), Offset(r.left - 14, r.top - 10), Size(r.width + 28, r.height + 22)) // espuma
-    drawOval(sand, r.topLeft, r.size)
-    drawOval(grass, Offset(r.left + r.width * 0.05f, r.top + r.height * 0.06f), Size(r.width * 0.9f, r.height * 0.86f))
-    val deco = when (Island.palette) { "otoño" -> "🍁"; "nieve" -> "☃️"; else -> "🌴" }
-    listOf(0.08f to 0.45f, 0.93f to 0.4f, 0.4f to 0.1f, 0.62f to 0.9f, 0.05f to 0.2f, 0.95f to 0.15f, 0.36f to 0.92f).forEachIndexed { i, (x, y) ->
-        drawParticleText(if (i % 3 == 2) "🌸" else deco, r.left + x * r.width, r.top + y * r.height, size.height * 0.04f, 1f)
-    }
-    if (sunset) drawRect(Color(0x33FF7A45))
-    if (night) drawRect(Color(0x660A1030))
-}
-
-/** Globito de diálogo encima de un personaje. */
-private fun DrawScope.drawBubble(text: String, anchor: Offset, maxWidth: Float, density: Float) {
-    bubblePaint.textSize = 13 * density
-    val layout = StaticLayout.Builder.obtain(text, 0, text.length, bubblePaint, maxWidth.toInt()).setAlignment(Layout.Alignment.ALIGN_CENTER).build()
-    val w = (0 until layout.lineCount).maxOf { layout.getLineWidth(it) } + 20 * density
-    val h = layout.height + 14 * density
-    val left = (anchor.x - w / 2).coerceIn(4f, size.width - w - 4f)
-    val top = anchor.y - h - 8 * density
-    drawRoundRect(Color.White, Offset(left, top), Size(w, h), CornerRadius(14 * density))
-    drawCircle(Color.White, 5 * density, Offset(anchor.x, anchor.y - 6 * density))
-    val nc = drawContext.canvas.nativeCanvas
-    nc.save()
-    nc.translate(left + (w - maxWidth) / 2, top + 7 * density)
-    layout.draw(nc)
-    nc.restore()
 }

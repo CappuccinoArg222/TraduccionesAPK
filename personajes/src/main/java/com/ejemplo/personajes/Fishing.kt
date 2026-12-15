@@ -55,7 +55,6 @@ fun rollFish(r: Int): Triple<String, String, Int> {
 @Composable
 fun FishingGame(onBack: () -> Unit) {
     BackHandler(onBack = onBack)
-    val ctx = LocalContext.current
     val density = LocalDensity.current.density
     var state by remember { mutableStateOf("cast") } // cast, wait, bite, caught, missed
     var catchText by remember { mutableStateOf("") }
@@ -87,7 +86,7 @@ fun FishingGame(onBack: () -> Unit) {
                         "bite" -> {
                             val (emoji, name, _) = rollFish(Random.nextInt(100))
                             Island.fish[emoji] = (Island.fish[emoji] ?: 0) + 1
-                            Island.addNews(ctx, "🎣 Pescaste: $emoji $name")
+                            Island.addNews("🎣 Pescaste: $emoji $name")
                             catchText = "$emoji\n$name"
                             state = "caught"
                             Sound.play("catch")
