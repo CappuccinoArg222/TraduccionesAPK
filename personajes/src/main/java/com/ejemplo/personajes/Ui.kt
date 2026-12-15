@@ -343,6 +343,17 @@ private fun Chat(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
     var input by remember { mutableStateOf("") }
     var thinking by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    var grokSent by remember(id) { mutableStateOf<String?>(null) }
+    var grokReply by remember(id) { mutableStateOf<String?>(null) }
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    // Al volver de Grok: leer la respuesta que copiaste.
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) grokSent?.let { sent -> GrokApp.copiedReply(ctx, sent)?.let { grokReply = it } }
+        }
+        lifecycle.lifecycle.addObserver(obs)
+        onDispose { lifecycle.lifecycle.removeObserver(obs) }
+    }
     LaunchedEffect(id) { Sound.startMusic(Island.isNight()); Cutout.ensure(c) }
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex) }
 
@@ -353,6 +364,14 @@ private fun Chat(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
         Sound.play("send")
         messages += Message(true, text)
         c.saveChat(messages)
+        // Escena caliente con la app de Grok activada: se manda a Grok y la respuesta vuelve al regresar.
+        if (Settings.grokApp(ctx) && Settings.adult(ctx) && c.adult && Keys.isSpicy(messages.takeLast(4).joinToString(" ") { it.text })) {
+            val prompt = grokPrompt(c, messages)
+            grokSent = prompt
+            grokReply = null
+            GrokApp.send(ctx, prompt)
+            return
+        }
         thinking = true
         scope.launch {
             try {
@@ -403,6 +422,33 @@ private fun Chat(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
         ) {
             items(messages) { m -> Bubble(m) }
             if (thinking) item { Text("${c.name} está escribiendo…", fontStyle = FontStyle.Italic, color = Lavender, fontSize = 14.sp) }
+        }
+        grokSent?.let { sent ->
+            Column(Modifier.fillMaxWidth().background(Color(0xFF2A1F4A)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val reply = grokReply
+                if (reply == null) {
+                    Text("🔞 Mandé la escena a tu app de Grok (también quedó copiada). Cuando responda, copiá su respuesta y volvé: la pego acá.", fontSize = 13.sp)
+                    Row {
+                        TextButton(onClick = { GrokApp.send(ctx, sent) }) { Text("Abrir Grok otra vez") }
+                        TextButton(onClick = { GrokApp.copiedReply(ctx, sent)?.let { grokReply = it } }) { Text("📋 Ya la copié") }
+                        TextButton(onClick = { grokSent = null }) { Text("Cancelar") }
+                    }
+                } else {
+                    Text("Respuesta de Grok:", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text(reply.take(400) + if (reply.length > 400) "…" else "", fontSize = 13.sp, maxLines = 8)
+                    Row {
+                        Button(onClick = {
+                            val m = Message(false, reply, "sonrojado")
+                            messages += m
+                            c.saveChat(messages)
+                            emotion = m.emotion
+                            tick++
+                            grokSent = null; grokReply = null
+                        }) { Text("✅ Usar esta respuesta") }
+                        TextButton(onClick = { grokReply = null }) { Text("No es esa") }
+                    }
+                }
+            }
         }
         Row(Modifier.background(CardBg).navigationBarsPadding().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(

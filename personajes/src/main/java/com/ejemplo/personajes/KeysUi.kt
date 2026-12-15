@@ -94,6 +94,14 @@ fun KeysScreen(onBack: () -> Unit) {
                         }
                         Switch(adult, { adult = it; Settings.setAdult(ctx, it) })
                     }
+                    var grokApp by remember { mutableStateOf(Settings.grokApp(ctx)) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("📱 Escenas +18 con mi app de Grok", fontWeight = FontWeight.SemiBold)
+                            Text("Sin clave: la escena se abre en tu app de Grok (con tu cuenta gratis) y su respuesta vuelve al chat.", fontSize = 12.sp)
+                        }
+                        Switch(grokApp, { grokApp = it; Settings.setGrokApp(ctx, it) })
+                    }
                     if (keys.isNotEmpty()) TextButton(onClick = { keys.forEach { test(it) } }) { Text("🧪 Probar todas") }
                 }
             }

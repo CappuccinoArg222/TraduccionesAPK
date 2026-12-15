@@ -1,5 +1,7 @@
 name: Compilar APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: write # para publicar la Release con los APK
 jobs:
   build:
     runs-on: ubuntu-latest  # ya trae el Android SDK
@@ -22,3 +24,16 @@ jobs:
         with:
           name: GloboRol-apk
           path: personajes/build/outputs/apk/debug/personajes-debug.apk
+      # Release fija "ultima" con los tres APK con nombre claro: siempre en la pestaña Releases, sin vencer.
+      - run: |
+          mkdir -p apks
+          cp personajes/build/outputs/apk/debug/personajes-debug.apk apks/GloboRol.apk
+          cp app/build/outputs/apk/debug/app-debug.apk apks/GloboManga.apk
+          cp subtitulos/build/outputs/apk/debug/subtitulos-debug.apk apks/GloboSubs.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ultima
+          name: Últimas versiones (Globo Rol, Globo Manga, Globo Subs)
+          body: "Instalá el APK que quieras desde acá abajo (Assets). Se actualiza solo con cada cambio."
+          make_latest: true
+          files: apks/*.apk

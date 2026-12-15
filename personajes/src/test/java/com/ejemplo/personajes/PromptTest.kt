@@ -196,3 +196,14 @@ class KeysTest {
         assertEquals("gsk_12…7890", Keys.mask("gsk_1234567890"))
     }
 }
+
+class GrokPromptTest {
+    @Test
+    fun mensajeParaGrokTieneLaCharla() {
+        val c = Character(Files.createTempDirectory("pj").toFile()).apply { name = "Mona"; userName = "Liam"; adult = true }
+        val p = grokPrompt(c, listOf(Message(false, "*sonríe* Hola, Liam."), Message(true, "*la abraza*")))
+        assertTrue("Liam: *la abraza*" in p)
+        assertTrue("Mona: *sonríe* Hola, Liam." in p)
+        assertTrue(p.trimEnd().endsWith("sin explicaciones ni comentarios."))
+    }
+}

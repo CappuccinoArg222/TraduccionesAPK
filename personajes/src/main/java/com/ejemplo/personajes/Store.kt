@@ -16,6 +16,10 @@ object Settings {
     fun adult(ctx: Context) = prefs(ctx).getBoolean("adult", false)
     fun setAdult(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("adult", v).apply()
 
+    /** Mandar las escenas +18 a la app de Grok del celular (sin clave). */
+    fun grokApp(ctx: Context) = prefs(ctx).getBoolean("grok_app", false)
+    fun setGrokApp(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("grok_app", v).apply()
+
     /** ¿Hay alguna IA configurada? (si no, todo funciona en modo sin conexión). */
     fun hasAi(ctx: Context) = Keys.hasAny(ctx)
 }

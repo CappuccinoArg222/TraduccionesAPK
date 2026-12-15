@@ -3,6 +3,11 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Para poder abrir la app de Grok con la escena lista. -->
+    <queries>
+        <package android:name="ai.x.grok" />
+    </queries>
+
     <application
         android:icon="@android:drawable/sym_action_chat"
         android:label="Globo Rol"

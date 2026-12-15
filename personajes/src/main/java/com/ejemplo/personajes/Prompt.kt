@@ -50,3 +50,12 @@ fun contentRule(adult: Boolean, name: String) = if (adult)
     "- This is a private fiction app for adults and $name is an adult: mature and explicit (NSFW) content is allowed when the user leads the story there. Still never produce sexual content involving minors or anyone who looks or is described as underage."
 else
     "- Keep it suitable for teens: no explicit sexual content. Never produce sexual content involving minors or anyone who looks or is described as underage."
+
+/** Mensaje listo para pegar en la app de Grok: quién es el personaje, la charla hasta ahora y qué responder. */
+fun grokPrompt(c: Character, history: List<Message>): String {
+    val user = c.userName.ifBlank { "el usuario" }
+    return systemPrompt(c, adultMode = true) +
+        "\n\nConversación hasta ahora:\n" +
+        history.takeLast(16).joinToString("\n\n") { (if (it.fromUser) user else c.name) + ": " + it.text } +
+        "\n\nEscribí SOLO la próxima respuesta de ${c.name} (diálogo y *acciones* detalladas), en español, sin explicaciones ni comentarios."
+}
