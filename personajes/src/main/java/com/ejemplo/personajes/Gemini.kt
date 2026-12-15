@@ -171,4 +171,53 @@ object Gemini {
         val arr = JSONArray(generate(key, null, userTurn(text(prompt)), JSONObject().put("type", "ARRAY").put("items", str()), 0.3))
         return List(arr.length()) { arr.getString(it).trim() }.filter { it.isNotEmpty() }
     }
+
+    /**
+     * El "director" de la isla: inventa las próximas escenas según quiénes son, cómo se llevan,
+     * la hora y lo que ordenó el jugador.
+     */
+    suspend fun islandScenes(key: String, residents: List<Character>, night: Boolean, hour: Float): List<Scene> {
+        val names = residents.joinToString("\n") { c ->
+            val rels = residents.filter { it.id != c.id }.joinToString("; ") { o -> Island.rel(c.id, o.id).let { "${o.name}: ${it.label} (${it.score})" } }
+            "- ${c.name}: ${c.tagline}. Personality: ${c.personality.take(280)}. Relationships: ${rels.ifBlank { "none" }}"
+        }
+        val houses = residents.joinToString(", ") { "casa:${it.name}" }
+        val prompt = """
+            You direct a cozy, funny life-simulation island game like Tomodachi Life. Island name: ${Island.name}.
+            Time: ${"%02d:%02d".format(hour.toInt(), ((hour % 1) * 60).toInt())} (${if (night) "night" else "day"}).
+            Residents:
+            $names
+            Places: plaza, bar (drinks, chatting), cafe (cooking, eating), muelle (fishing), pista (races), and homes: $houses.
+            Recent island news: ${Island.log.takeLast(8).joinToString(" | ").ifBlank { "(nothing yet)" }}
+            ${if (Island.orders.isEmpty()) "" else "THE PLAYER ORDERS THIS TO HAPPEN NOW (top priority, show it clearly in the first scene): " + Island.orders.joinToString(" / ")}
+
+            Write the next 3 short scenes of island life. Everyone acts exactly like themselves. Existing relationships matter:
+            rivals and enemies clash, friends bond, couples are sweet, exes are awkward. Relationships can grow or break:
+            friendships, crushes, confessions, dating, break-ups, jealousy, drama, reconciliations, parties, cooking
+            together, fishing or racing contests, drinking and chatting at the bar, silly minigames between them.
+            At night most residents go home to sleep unless something is happening. Keep it wholesome and fun, never sexual.
+            Each scene:
+            - place: one of plaza, bar, cafe, muelle, pista or casa:<Name>
+            - who: 1 to 4 resident names exactly as written above
+            - activity: an emoji + 2-4 words in Spanish (e.g. "🎣 concurso de pesca")
+            - lines: 2 to 6 dialogue lines in Spanish (max 90 characters each), speaker = a name from "who", emotion from: ${EMOTIONS.joinToString()}
+            - changes: relationship changes caused by the scene (a, b names; delta -30..30; label = new label from: ${REL_LABELS.joinToString()} or "" to keep it)
+            - news: a one-line island headline in Spanish starting with an emoji.
+        """.trimIndent()
+        val lineSchema = obj("speaker" to str(), "text" to str(), "emotion" to emotionEnum())
+        val changeSchema = obj("a" to str(), "b" to str(), "delta" to JSONObject().put("type", "INTEGER"), "label" to str())
+        val sceneSchema = obj(
+            "place" to str(), "who" to JSONObject().put("type", "ARRAY").put("items", str()), "activity" to str(),
+            "lines" to JSONObject().put("type", "ARRAY").put("items", lineSchema),
+            "changes" to JSONObject().put("type", "ARRAY").put("items", changeSchema), "news" to str(),
+        )
+        val arr = JSONArray(generate(key, null, userTurn(text(prompt)), JSONObject().put("type", "ARRAY").put("items", sceneSchema), 1.0))
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            fun strings(name: String) = o.optJSONArray(name)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
+            val lines = o.optJSONArray("lines")?.let { a -> List(a.length()) { a.getJSONObject(it).let { l -> Line(l.getString("speaker"), l.getString("text"), normalizeEmotion(l.optString("emotion"))) } } }.orEmpty()
+            val changes = o.optJSONArray("changes")?.let { a -> List(a.length()) { a.getJSONObject(it).let { ch -> Change(ch.getString("a"), ch.getString("b"), ch.optInt("delta"), ch.optString("label")) } } }.orEmpty()
+            Scene(o.optString("place", "plaza"), strings("who"), o.optString("activity"), lines, changes, o.optString("news"))
+        }
+    }
 }

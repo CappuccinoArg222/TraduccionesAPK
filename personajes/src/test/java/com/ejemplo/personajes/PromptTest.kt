@@ -34,3 +34,37 @@ class PromptTest {
         assertTrue("chat with Cappu" in p)
     }
 }
+
+class CutoutTest {
+    @Test
+    fun encuentraLosBordesVisibles() {
+        val w = 6; val h = 5
+        val px = IntArray(w * h) // todo transparente
+        px[1 * w + 2] = 0xFF000000.toInt()
+        px[3 * w + 4] = 0x80FFFFFF.toInt()
+        assertEquals(listOf(2, 1, 4, 3), alphaBounds(px, w, h)!!.toList())
+        assertEquals(null, alphaBounds(IntArray(4), 2, 2))
+    }
+}
+
+class RelTest {
+    @Test
+    fun puntajeTopeYCambioDeEtiqueta() {
+        val r = Rel(90, "amigos")
+        assertEquals(false, r.change(30, null))
+        assertEquals(100, r.score)
+        assertEquals(true, r.change(-5, "Pareja"))
+        assertEquals("pareja", r.label)
+        assertEquals(false, r.change(0, "inventada"))
+        assertEquals("pareja", r.label)
+    }
+}
+
+class FishTest {
+    @Test
+    fun probabilidadesSuman100YCubrenTodo() {
+        assertEquals(100, FISH.sumOf { it.third })
+        assertEquals("🐟", rollFish(0).first)
+        assertEquals("👢", rollFish(99).first)
+    }
+}

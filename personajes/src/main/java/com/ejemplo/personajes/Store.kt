@@ -23,6 +23,8 @@ val EMOTION_EMOJI = mapOf(
 
 fun normalizeEmotion(s: String?): String = s?.trim()?.lowercase()?.takeIf { it in EMOTIONS } ?: "neutral"
 
+const val CUT = ".cut.png"
+
 data class Message(val fromUser: Boolean, val text: String, val emotion: String = "neutral")
 
 /**
@@ -72,12 +74,16 @@ class Character(val dir: File) {
         Characters.version.value++
     }
 
-    fun images(): List<File> = imagesDir.listFiles()?.filter { it.isFile }?.sortedBy { it.name }.orEmpty()
+    /** Imágenes originales (sin las versiones recortadas). */
+    fun images(): List<File> = imagesDir.listFiles()?.filter { it.isFile && !it.name.endsWith(CUT) }?.sortedBy { it.name }.orEmpty()
 
-    /** Imagen para una emoción; si no tiene una propia, la neutral o la primera. */
+    /** Versión con el fondo quitado, si ya se hizo. */
+    fun cutOf(f: File): File? = File(f.parentFile, f.nameWithoutExtension + CUT).takeIf(File::exists)
+
+    /** Imagen para una emoción (recortada si se puede); si no tiene una propia, la neutral o la primera. */
     fun imageFor(emotion: String): File? =
-        listOf(emotion, "neutral").firstNotNullOfOrNull { e -> emotionImages[e]?.let { File(imagesDir, it) }?.takeIf(File::exists) }
-            ?: images().firstOrNull()
+        (listOf(emotion, "neutral").firstNotNullOfOrNull { e -> emotionImages[e]?.let { File(imagesDir, it) }?.takeIf(File::exists) }
+            ?: images().firstOrNull())?.let { cutOf(it) ?: it }
 
     fun chat(): List<Message> = if (!chatFile.exists()) emptyList() else JSONArray(chatFile.readText()).let { a ->
         List(a.length()) { i -> a.getJSONObject(i).let { Message(it.getBoolean("u"), it.getString("t"), it.optString("e", "neutral")) } }
@@ -103,16 +109,18 @@ object Characters {
 
     fun newDir(ctx: Context) = File(root(ctx), System.currentTimeMillis().toString())
 
-    /** Copia imágenes elegidas por el usuario dentro del personaje. */
-    fun addImages(ctx: Context, c: Character, uris: List<Uri>) {
-        val start = c.images().size
-        uris.forEachIndexed { i, uri ->
-            val ext = if (ctx.contentResolver.getType(uri) == "image/png") "png" else "jpg"
-            ctx.contentResolver.openInputStream(uri)?.use { input ->
-                File(c.imagesDir, "%03d.%s".format(start + i + 1, ext)).outputStream().use { input.copyTo(it) }
-            }
-        }
+    /** Copia imágenes elegidas por el usuario dentro del personaje. Devuelve los archivos nuevos. */
+    fun addImages(ctx: Context, c: Character, uris: List<Uri>): List<File> = uris.mapNotNull { uri ->
+        ctx.contentResolver.openInputStream(uri)?.use { addImageBytes(c, it.readBytes(), ctx.contentResolver.getType(uri) == "image/png") }
+    }
+
+    /** Guarda una imagen (por ejemplo, bajada de Google o Pinterest) con el número que sigue. */
+    fun addImageBytes(c: Character, bytes: ByteArray, png: Boolean): File {
+        val n = (c.images().maxOfOrNull { it.nameWithoutExtension.toIntOrNull() ?: 0 } ?: 0) + 1
+        val f = File(c.imagesDir, "%03d.%s".format(n, if (png) "png" else "jpg"))
+        f.writeBytes(bytes)
         version.value++
+        return f
     }
 
     fun delete(c: Character) { c.dir.deleteRecursively(); version.value++ }

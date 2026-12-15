@@ -9,6 +9,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Sound.load(this)
         setContent { CozyTheme { App() } }
     }
+
+    override fun onPause() { super.onPause(); Sound.pauseMusic() }
+    override fun onResume() { super.onResume(); Sound.resumeMusic() }
 }

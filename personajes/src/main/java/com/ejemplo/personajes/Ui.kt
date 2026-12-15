@@ -54,7 +54,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -90,20 +90,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-// Misma paleta acogedora que las otras apps: crema, durazno y lavanda.
-private val Cream = Color(0xFFFFF7EF)
-private val Coral = Color(0xFFE07A5F)
-private val Peach = Color(0xFFFFE3D8)
-private val Lavender = Color(0xFF9D8DF1)
-private val Lilac = Color(0xFFECE8FF)
-private val Ink = Color(0xFF3D3550)
+// Tema oscuro acogedor: noche violeta con acentos coral y lavanda.
+private val Cream = Color(0xFF14111F)    // fondo
+private val Coral = Color(0xFFFF8A70)
+private val Peach = Color(0xFF3A2E4D)    // contenedores
+private val Lavender = Color(0xFFA99BFF)
+private val Lilac = Color(0xFF251F38)
+private val Ink = Color(0xFFEEE8FF)      // texto
+private val CardBg = Color(0xFF211C33)
 
 @Composable
 fun CozyTheme(content: @Composable () -> Unit) = MaterialTheme(
-    colorScheme = lightColorScheme(
-        primary = Coral, onPrimary = Color.White, primaryContainer = Peach, onPrimaryContainer = Ink,
-        secondary = Lavender, onSecondary = Color.White, secondaryContainer = Lilac, onSecondaryContainer = Ink,
-        background = Cream, onBackground = Ink, surface = Color.White, onSurface = Ink, surfaceVariant = Lilac,
+    colorScheme = darkColorScheme(
+        primary = Coral, onPrimary = Color(0xFF2A1410), primaryContainer = Peach, onPrimaryContainer = Ink,
+        secondary = Lavender, onSecondary = Color(0xFF1A1433), secondaryContainer = Lilac, onSecondaryContainer = Ink,
+        background = Cream, onBackground = Ink, surface = CardBg, onSurface = Ink, surfaceVariant = Lilac, onSurfaceVariant = Ink.copy(alpha = 0.75f),
     ),
     shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(28.dp)),
     content = content,
@@ -114,16 +115,22 @@ private sealed interface Screen {
     data object Create : Screen
     data class Chat(val id: String) : Screen
     data class Edit(val id: String) : Screen
+    data class Images(val id: String) : Screen
+    data object Island : Screen
+    data object Fishing : Screen
 }
 
 @Composable
 fun App() {
     var screen by remember { mutableStateOf<Screen>(Screen.Library) }
     when (val s = screen) {
-        Screen.Library -> Library(onCreate = { screen = Screen.Create }, onOpen = { screen = Screen.Chat(it) })
+        Screen.Library -> Library(onCreate = { screen = Screen.Create }, onOpen = { screen = Screen.Chat(it) }, onIsland = { screen = Screen.Island })
         Screen.Create -> Create(onBack = { screen = Screen.Library }, onDone = { screen = Screen.Chat(it) })
         is Screen.Chat -> Chat(s.id, onBack = { screen = Screen.Library }, onEdit = { screen = Screen.Edit(s.id) })
-        is Screen.Edit -> Edit(s.id, onBack = { screen = Screen.Chat(s.id) }, onDeleted = { screen = Screen.Library })
+        is Screen.Edit -> Edit(s.id, onBack = { screen = Screen.Chat(s.id) }, onDeleted = { screen = Screen.Library }, onSearch = { screen = Screen.Images(s.id) })
+        is Screen.Images -> ImageSearch(Characters.get(LocalContext.current, s.id), onBack = { screen = Screen.Edit(s.id) })
+        Screen.Island -> IslandScreen(onBack = { screen = Screen.Library }, onChat = { screen = Screen.Chat(it) }, onFish = { screen = Screen.Fishing })
+        Screen.Fishing -> FishingGame(onBack = { screen = Screen.Island })
     }
 }
 
@@ -140,7 +147,7 @@ private fun Thumb(file: File?, modifier: Modifier, contentScale: ContentScale = 
 // ---------- Biblioteca ----------
 
 @Composable
-private fun Library(onCreate: () -> Unit, onOpen: (String) -> Unit) {
+private fun Library(onCreate: () -> Unit, onOpen: (String) -> Unit, onIsland: () -> Unit) {
     val ctx = LocalContext.current
     val version by Characters.version.collectAsState()
     val list = remember(version) { Characters.all(ctx) }
@@ -168,6 +175,19 @@ private fun Library(onCreate: () -> Unit, onOpen: (String) -> Unit) {
                     TextButton(onClick = { showKey = !showKey }) { Text("🔑 Clave") }
                 }
             }
+            if (list.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Card(
+                    Modifier.clickable(onClick = onIsland),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                ) {
+                    Box(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(Color(0xFF1E88C9), Color(0xFF7BC96F))), RoundedCornerShape(20.dp)).padding(18.dp)) {
+                        Column {
+                            Text("🏝️ Ir a la isla", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Color.White)
+                            Text("Mirá cómo viven, se hacen amigos, pelean y se enamoran", fontSize = 13.sp, color = Color.White.copy(alpha = 0.9f))
+                        }
+                    }
+                }
+            }
             if (showKey) item(span = { GridItemSpan(maxLineSpan) }) {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -191,7 +211,7 @@ private fun Library(onCreate: () -> Unit, onOpen: (String) -> Unit) {
                 }
             }
             items(list, key = { it.id }) { c ->
-                Card(Modifier.clickable { onOpen(c.id) }, colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(2.dp)) {
+                Card(Modifier.clickable { onOpen(c.id) }, colors = CardDefaults.cardColors(containerColor = CardBg), elevation = CardDefaults.cardElevation(2.dp)) {
                     Thumb(c.imageFor("feliz"), Modifier.fillMaxWidth().aspectRatio(0.8f).clip(RoundedCornerShape(20.dp)))
                     Column(Modifier.padding(12.dp)) {
                         Text(c.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -278,12 +298,11 @@ private fun Create(onBack: () -> Unit, onDone: (String) -> Unit) {
                         c.background = o.optString("background"); c.relationship = o.optString("relationship")
                         c.likes = o.optString("likes"); c.greeting = o.optString("greeting")
                         if (c.images().isNotEmpty()) {
-                            step = "Mirando sus expresiones…"
-                            val emotions = runCatching { Gemini.classifyImages(key, c.images()) }.getOrElse { emptyList() }
-                            c.images().zip(emotions).forEach { (f, e) -> c.emotionImages.putIfAbsent(e, f.name) }
-                            c.emotionImages.putIfAbsent("neutral", c.images().first().name)
+                            step = "Recortando y mirando sus expresiones…"
+                            learnImages(ctx, c, c.images())
                         }
                         c.save()
+                        Sound.play("sparkle")
                         onDone(c.id)
                     } catch (e: Exception) {
                         c.dir.deleteRecursively()
@@ -322,12 +341,14 @@ private fun Chat(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
     var input by remember { mutableStateOf("") }
     var thinking by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    LaunchedEffect(id) { Sound.startMusic(Island.isNight()); Cutout.ensure(c) }
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex) }
 
     fun send() {
         val text = input.trim()
         if (text.isEmpty() || thinking) return
         input = ""
+        Sound.play("send")
         messages += Message(true, text)
         c.saveChat(messages)
         thinking = true
@@ -356,7 +377,7 @@ private fun Chat(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Lilac, Cream))).imePadding()) {
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF2A1F4A), Cream))).imePadding()) {
         Row(Modifier.statusBarsPadding().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("‹") }
             Column(Modifier.weight(1f)) {
@@ -368,14 +389,14 @@ private fun Chat(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
         Avatar(c, emotion, tick, Modifier.fillMaxWidth().weight(0.42f).padding(horizontal = 24.dp))
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxWidth().weight(0.58f).background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
+            modifier = Modifier.fillMaxWidth().weight(0.58f).background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
             contentPadding = PaddingValues(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(messages) { m -> Bubble(m) }
             if (thinking) item { Text("${c.name} está escribiendo…", fontStyle = FontStyle.Italic, color = Lavender, fontSize = 14.sp) }
         }
-        Row(Modifier.background(Color.White).navigationBarsPadding().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.background(CardBg).navigationBarsPadding().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = input, onValueChange = { input = it }, placeholder = { Text("Escribile a ${c.name}… (*acciones* entre asteriscos)") },
                 maxLines = 4, shape = RoundedCornerShape(24.dp), modifier = Modifier.weight(1f),
@@ -388,17 +409,19 @@ private fun Chat(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
     }
 }
 
+private val LocalContentColorAlpha = Color(0xFFB9AEDB)
+
 @Composable
 private fun Bubble(m: Message) {
     val text = buildAnnotatedString {
         splitActions(m.text).forEach { (part, action) ->
-            if (action) withStyle(SpanStyle(fontStyle = FontStyle.Italic, color = Ink.copy(alpha = 0.6f))) { append(part) } else append(part)
+            if (action) withStyle(SpanStyle(fontStyle = FontStyle.Italic, color = LocalContentColorAlpha)) { append(part) } else append(part)
         }
     }
     Box(Modifier.fillMaxWidth(), contentAlignment = if (m.fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(
-            color = if (m.fromUser) Coral else Color.White,
-            contentColor = if (m.fromUser) Color.White else Ink,
+            color = if (m.fromUser) Coral else CardBg,
+            contentColor = if (m.fromUser) Color(0xFF2A1410) else Ink,
             shape = RoundedCornerShape(20.dp, 20.dp, if (m.fromUser) 4.dp else 20.dp, if (m.fromUser) 20.dp else 4.dp),
             shadowElevation = 1.dp,
             modifier = Modifier.widthIn(max = 320.dp),
@@ -410,7 +433,7 @@ private fun Bubble(m: Message) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Edit(id: String, onBack: () -> Unit, onDeleted: () -> Unit) {
+private fun Edit(id: String, onBack: () -> Unit, onDeleted: () -> Unit, onSearch: () -> Unit) {
     BackHandler(onBack = onBack)
     val ctx = LocalContext.current
     val version by Characters.version.collectAsState()
@@ -428,7 +451,14 @@ private fun Edit(id: String, onBack: () -> Unit, onDeleted: () -> Unit) {
     var newMemory by remember { mutableStateOf("") }
     var choosingFor by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<String?>(null) } // "chat", "memory" o "delete"
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { Characters.addImages(ctx, c, it) }
+    val scope = rememberCoroutineScope()
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+        scope.launch {
+            val files = withContext(Dispatchers.IO) { Characters.addImages(ctx, c, uris) }
+            Toast.makeText(ctx, "Recortando y mirando sus expresiones…", Toast.LENGTH_SHORT).show()
+            learnImages(ctx, c, files)
+        }
+    }
 
     val images = remember(version) { c.images() }
 
@@ -456,6 +486,7 @@ private fun Edit(id: String, onBack: () -> Unit, onDeleted: () -> Unit) {
 
         Section("🎭 Imágenes por emoción")
         Text("Tocá una emoción para elegir qué imagen muestra.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
+        Button(onClick = { save(); onSearch() }, colors = ButtonDefaults.buttonColors(containerColor = Lavender)) { Text("🔎 Buscar imágenes en Google o Pinterest") }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(EMOTIONS) { e ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { choosingFor = e }) {
@@ -548,6 +579,6 @@ private fun Section(title: String) = Text(title, style = MaterialTheme.typograph
 
 @Composable
 private fun OutlinedOption(text: String, color: Color = Ink, onClick: () -> Unit) =
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick), colors = CardDefaults.cardColors(containerColor = CardBg)) {
         Text(text, color = color, modifier = Modifier.padding(16.dp))
     }
