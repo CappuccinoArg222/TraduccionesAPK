@@ -175,11 +175,11 @@ fun IslandScreen(onBack: () -> Unit, onChat: (String) -> Unit, onFish: () -> Uni
             val key = Settings.key(ctx)
             if (queue.isEmpty()) {
                 actors.forEach(::wander)
-                if (key.isEmpty() || actors.size < 1) { delay(7000); continue }
+                if (Island.orders.isEmpty()) delay(if (key.isEmpty()) 9000 else 2000) // dejarlos pasear un rato
                 thinking = true
-                val scenes = runCatching { Gemini.islandScenes(key, actors.map { it.c }, night, Island.hour()) }
-                    .onFailure { Toast.makeText(ctx, "El director no pudo pensar: ${it.message}", Toast.LENGTH_SHORT).show() }
-                    .getOrDefault(emptyList())
+                // Con Gemini las escenas son únicas; sin clave (o si falla) el director sin conexión arma escenas con reglas.
+                val scenes = (if (key.isEmpty()) null else runCatching { Gemini.islandScenes(key, actors.map { it.c }, night, Island.hour()) }.getOrNull())
+                    ?.takeIf { it.isNotEmpty() } ?: Offline.scenes(actors.map { it.c }, night, Island.orders.toList())
                 thinking = false
                 if (scenes.isNotEmpty()) Island.orders.clear()
                 queue.addAll(scenes)
@@ -326,7 +326,6 @@ fun IslandScreen(onBack: () -> Unit, onChat: (String) -> Unit, onFish: () -> Uni
         // Abajo: personaje elegido y órdenes del jugador.
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding().navigationBarsPadding().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             selected?.let { a -> ResidentCard(a, actors, onChat = { onChat(a.c.id) }, onClose = { selected = null }) }
-            if (Settings.key(ctx).isEmpty()) Text("🔑 Poné tu clave de Gemini en la biblioteca para que la isla cobre vida.", color = Color.White, fontSize = 13.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = order, onValueChange = { order = it }, singleLine = true,

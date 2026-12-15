@@ -86,6 +86,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -191,8 +192,8 @@ private fun Library(onCreate: () -> Unit, onOpen: (String) -> Unit, onIsland: ()
             if (showKey) item(span = { GridItemSpan(maxLineSpan) }) {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Clave de Google (Gemini)", fontWeight = FontWeight.Bold)
-                        Text("Es la que le da vida a los personajes. Se saca gratis en aistudio.google.com.", fontSize = 14.sp)
+                        Text("Clave de Google (opcional)", fontWeight = FontWeight.Bold)
+                        Text("Todo funciona sin clave. Con una clave de Gemini (gratis en aistudio.google.com) los personajes hablan mucho más natural.", fontSize = 14.sp)
                         OutlinedTextField(
                             value = key, onValueChange = { key = it; Settings.setKey(ctx, it) },
                             placeholder = { Text("Pegala acá") }, singleLine = true,
@@ -279,7 +280,6 @@ private fun Create(onBack: () -> Unit, onDone: (String) -> Unit) {
             enabled = step == null && name.isNotBlank(),
             onClick = {
                 val key = Settings.key(ctx)
-                if (key.isEmpty()) { Toast.makeText(ctx, "Primero poné tu clave de Google en la biblioteca 🔑", Toast.LENGTH_LONG).show(); return@Button }
                 scope.launch {
                     val c = Character(Characters.newDir(ctx))
                     try {
@@ -293,10 +293,14 @@ private fun Create(onBack: () -> Unit, onDone: (String) -> Unit) {
                             }
                         }
                         step = "Conociendo a ${c.name}…"
-                        val o = Gemini.buildSheet(key, c.name, wikiText, notes, c.userName, c.images())
-                        c.tagline = o.optString("tagline"); c.personality = o.optString("personality"); c.speech = o.optString("speech")
-                        c.background = o.optString("background"); c.relationship = o.optString("relationship")
-                        c.likes = o.optString("likes"); c.greeting = o.optString("greeting")
+                        // Con Gemini la ficha sale mucho más completa; sin clave (o si falla) se arma con tus notas y la wiki.
+                        val o = runCatching {
+                            if (key.isEmpty()) null else Gemini.buildSheet(key, c.name, wikiText, notes, c.userName, c.images())
+                                .let { j -> j.keys().asSequence().associateWith { j.getString(it) } }
+                        }.getOrNull() ?: Offline.sheet(c.name, wikiText, notes, c.userName)
+                        c.tagline = o["tagline"].orEmpty(); c.personality = o["personality"].orEmpty(); c.speech = o["speech"].orEmpty()
+                        c.background = o["background"].orEmpty(); c.relationship = o["relationship"].orEmpty()
+                        c.likes = o["likes"].orEmpty(); c.greeting = o["greeting"].orEmpty()
                         if (c.images().isNotEmpty()) {
                             step = "Recortando y mirando sus expresiones…"
                             learnImages(ctx, c, c.images())
@@ -355,13 +359,19 @@ private fun Chat(id: String, onBack: () -> Unit, onEdit: () -> Unit) {
         scope.launch {
             try {
                 val key = Settings.key(ctx)
-                val answer = Gemini.reply(key, c, messages.toList())
+                val answer = if (key.isEmpty()) { delay(600L + kotlin.random.Random.nextLong(900)); Offline.reply(c, messages.toList()) }
+                    else runCatching { Gemini.reply(key, c, messages.toList()) }.getOrElse {
+                        Toast.makeText(ctx, "Gemini no respondió; contesto en modo sin conexión", Toast.LENGTH_SHORT).show()
+                        Offline.reply(c, messages.toList())
+                    }
+                // Recuerdos simples sin Gemini (gustos, edad, nombre).
+                Offline.learn(c, text).takeIf { it.isNotEmpty() }?.let { c.memories += it; c.save() }
                 messages += answer
                 c.saveChat(messages)
                 emotion = answer.emotion
                 tick++
                 // Cada 10 mensajes tuyos, guardar en su memoria lo importante que pasó.
-                if (messages.count { it.fromUser } % 10 == 0) launch {
+                if (key.isNotEmpty() && messages.count { it.fromUser } % 10 == 0) launch {
                     runCatching { Gemini.newMemories(key, c, messages.takeLast(24)) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let {
                         val fresh = Characters.get(ctx, id)
                         fresh.memories += it

@@ -68,3 +68,42 @@ class FishTest {
         assertEquals("👢", rollFish(99).first)
     }
 }
+
+class OfflineTest {
+    private fun char(name: String, personality: String) = Character(Files.createTempDirectory("pj").toFile()).apply {
+        this.name = name; this.personality = personality; userName = "Liam"
+    }
+
+    @Test
+    fun reconoceLaFormaDeSer() {
+        assertEquals("tsundere", Offline.archetype(char("Mona", "Orgullosa y terca, nunca lo admite")))
+        assertEquals("timida", Offline.archetype(char("Ganyu", "Tímida y nerviosa")))
+        assertEquals("neutral", Offline.archetype(char("X", "")))
+    }
+
+    @Test
+    fun entiendeLoQueEscribis() {
+        assertEquals("greet", Offline.intent("Holaaa"))
+        assertEquals("unwanted", Offline.intent("*le daba una nalgada*"))
+        assertEquals("howareyou", Offline.intent("¿Cómo estás?"))
+        assertEquals("question", Offline.intent("¿viste el mar?"))
+    }
+
+    @Test
+    fun respondeYRecuerda() {
+        val c = char("Mona", "Orgullosa")
+        val m = Offline.reply(c, listOf(Message(true, "*le daba una nalgada*")), kotlin.random.Random(1))
+        assertEquals("enojado", m.emotion)
+        assertTrue(m.text.isNotBlank())
+        assertEquals(listOf("A Liam le gusta el helado de fresa."), Offline.learn(c, "Me gusta el helado de fresa!"))
+    }
+
+    @Test
+    fun laIslaArmaEscenasConLosHabitantes() {
+        val a = char("Mona", "alegre"); val b = char("Ganyu", "tímida")
+        val scenes = Offline.scenes(listOf(a, b), night = false, orders = listOf("Mona y Ganyu se enamoran"), r = kotlin.random.Random(2))
+        assertEquals(3, scenes.size)
+        assertEquals("pareja", scenes[0].changes.single().label)
+        scenes.forEach { s -> assertTrue(s.who.all { it in listOf("Mona", "Ganyu") }); assertTrue(s.lines.isNotEmpty()) }
+    }
+}
