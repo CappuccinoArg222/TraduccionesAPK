@@ -212,7 +212,7 @@ fun islandGround(w: Int, h: Int, palette: String): Bitmap {
 }
 
 /** Píxel grande a pantalla: sin suavizado, para que se vea retro. */
-val pixelPaint = Paint().apply { isFilterBitmap = false; isAntiAlias = false }
+val pixelPaint by lazy { Paint().apply { isFilterBitmap = false; isAntiAlias = false } }
 
 fun Canvas.drawPixelBitmap(b: Bitmap, left: Float, top: Float, scale: Float, flip: Boolean = false, paint: Paint = pixelPaint) {
     save()
