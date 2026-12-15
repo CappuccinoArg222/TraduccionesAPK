@@ -96,7 +96,8 @@ class OfflineTest {
         val c = char("Mona", "Orgullosa")
         val m = Offline.reply(c, listOf(Message(true, "*le daba una nalgada*")), kotlin.random.Random(1))
         assertEquals("enojado", m.emotion)
-        assertTrue(m.text.isNotBlank())
+        assertTrue(m.text.startsWith("*")) // narra una acción, no solo habla
+        assertTrue(splitActions(m.text).any { it.second } && splitActions(m.text).any { !it.second && it.first.isNotBlank() })
         assertEquals(listOf("A Liam le gusta el helado de fresa."), Offline.learn(c, "Me gusta el helado de fresa!"))
     }
 

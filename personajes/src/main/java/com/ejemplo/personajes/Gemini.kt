@@ -325,7 +325,7 @@ object Gemini {
             and build new places if their story needs it and they can afford it (e.g. a shop, a stage, a garden, a lab).
             ${contentRule(Settings.adult(ctx), "the adult residents").replace("- ", "").let { "Content: $it Characters not marked (adult) are never part of sexual content." }}
 
-            Write the next 3 short scenes of island life. Everyone acts exactly like themselves. Existing relationships matter:
+            Write the next 2 scenes of island life. They are deep, detailed roleplay scenes, not summaries. Everyone acts exactly like themselves. Existing relationships matter:
             rivals and enemies clash, friends bond, couples are sweet, exes are awkward. Relationships can grow or break:
             friendships, crushes, confessions, dating, break-ups, jealousy, drama, reconciliations, parties, cooking
             together, fishing or racing contests, drinking and chatting at the bar, silly minigames between them.
@@ -334,7 +334,11 @@ object Gemini {
             - place: one of plaza, bar, cafe, muelle, pista or casa:<Name>
             - who: 1 to 4 resident names exactly as written above
             - activity: an emoji + 2-4 words in Spanish (e.g. "🎣 concurso de pesca")
-            - lines: 2 to 6 dialogue lines in Spanish (max 90 characters each), speaker = a name from "who", emotion from: ${EMOTIONS.joinToString()}
+            - lines: 5 to 10 lines in Spanish (up to 260 characters each), speaker = a name from "who", emotion from: ${EMOTIONS.joinToString()}.
+              Each line mixes what the character says with their actions between asterisks, in third person and present tense,
+              with gestures, expressions and feelings (e.g. "*la mira de reojo y se pone nerviosa* ¿Q-qué haces aquí?").
+              The characters really talk to each other: they answer what the other said, tease, argue, flirt or comfort, and the
+              scene builds up to a small moment or twist.
             - changes: relationship changes caused by the scene (a, b names; delta -30..30; label = new label from: ${REL_LABELS.joinToString()} or "" to keep it)
             - money: coins each resident earns (+) or spends (-) in the scene, with a short reason ([] if none)
             - trades: items sold between residents {seller, buyer, item, price} ([] if none)

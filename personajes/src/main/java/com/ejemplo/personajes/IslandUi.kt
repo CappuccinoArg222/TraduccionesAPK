@@ -72,6 +72,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -621,7 +622,13 @@ private fun DialogBox(t: Talk, onTap: () -> Unit) {
         Spacer(Modifier.size(10.dp))
         Column {
             Text("${t.c.name} ${EMOTION_EMOJI[t.emotion].orEmpty()}", color = Color(0xFFFFD27A), fontFamily = Pixel, fontWeight = FontWeight.Bold)
-            Text(t.text.take(shown), color = Color.White, fontFamily = Pixel, fontSize = 14.sp)
+            val styled = androidx.compose.ui.text.buildAnnotatedString {
+                splitActions(t.text.take(shown)).forEach { (part, act) ->
+                    if (act) withStyle(androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = Color(0xFFB9AEDB))) { append(part) }
+                    else append(part)
+                }
+            }
+            Text(styled, color = Color.White, fontFamily = Pixel, fontSize = 14.sp, modifier = Modifier.heightIn(max = 150.dp).verticalScroll(rememberScrollState()))
         }
     }
 }

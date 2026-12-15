@@ -41,6 +41,34 @@ object Offline {
         else -> line
     }
 
+    /** Acciones narradas (en tercera persona) según la emoción, para que el rol tenga gestos y no solo diálogo. */
+    private val ACTIONS = mapOf(
+        "saluda" to listOf("levanta la mano y saluda con una sonrisa", "se acerca con paso ligero y hace un gesto de saludo", "inclina un poco la cabeza a modo de saludo"),
+        "feliz" to listOf("sonríe ampliamente y se le iluminan los ojos", "da un pequeño saltito de alegría", "se ríe bajito, con las mejillas un poco rosadas"),
+        "riendo" to listOf("se tapa la boca para no estallar de risa", "se ríe tanto que tiene que apoyarse en algo", "suelta una carcajada y se seca una lagrimita"),
+        "sonrojado" to listOf("se pone colorada y desvía la mirada", "juega nerviosa con un mechón de pelo, sin saber dónde mirar", "baja la vista, con el corazón latiéndole fuerte"),
+        "sorprendido" to listOf("abre mucho los ojos y se queda inmóvil un segundo", "da un respingo y casi se le cae lo que tenía en la mano", "parpadea varias veces, sin poder creerlo"),
+        "pensativo" to listOf("se lleva un dedo al mentón y mira al cielo", "frunce un poco el ceño, pensando", "se queda en silencio, ordenando sus pensamientos"),
+        "triste" to listOf("baja la mirada y aprieta los labios", "suspira despacio, con los hombros caídos", "se le humedecen un poco los ojos, aunque intenta disimularlo"),
+        "enojado" to listOf("se cruza de brazos y frunce el ceño", "golpea el suelo con el pie, molesta", "aprieta los puños y la mira fijo"),
+        "asustado" to listOf("retrocede un paso, con la respiración agitada", "se encoge un poco y mira a su alrededor", "le tiembla la voz y se abraza a sí misma"),
+        "neutral" to listOf("la observa con calma", "se acomoda y presta atención", "ladea la cabeza, escuchando"),
+    )
+
+    /** Una acción narrada para esa emoción, entre asteriscos. */
+    fun action(emotion: String, r: Random = Random) = "*${(ACTIONS[emotion] ?: ACTIONS.getValue("neutral")).pick(r)}*"
+
+    /** Segunda parte de la respuesta: el personaje sigue la charla en vez de cortarla. */
+    private val FOLLOW = mapOf(
+        "greet" to listOf("¿Qué te trae por aquí hoy?", "Justo estaba pensando en ti, ¿sabes?", "¿Vienes a pasar un rato conmigo?"),
+        "howareyou" to listOf("Hoy pasaron cosas raras en la isla… ¿quieres que te cuente?", "¿Y a ti cómo te fue? Cuéntame todo."),
+        "sad" to listOf("No tienes que contarme todo ahora… pero aquí estoy.", "¿Quieres que salgamos a caminar un rato? A veces ayuda."),
+        "compliment" to listOf("N-no digas esas cosas tan de repente…", "¿Lo dices en serio o solo quieres molestarme?"),
+        "affection" to listOf("…No te alejes todavía, ¿sí?", "Esto es… agradable. Muy agradable."),
+        "chat" to listOf("¿Y qué piensas hacer después?", "Me gusta hablar contigo, ¿sabes?", "Cuéntame más, quiero saberlo todo."),
+        "question" to listOf("Aunque… si lo pienso mejor, creo que tengo una idea.", "¿Por qué te interesa tanto, eh?"),
+    )
+
     // ---------- Ficha ----------
 
     /** Ficha básica con lo que escribió el usuario y lo que se pueda sacar de la wiki. */
@@ -125,7 +153,9 @@ object Offline {
             "question" -> listOf("Mmm… buena pregunta. Déjame pensarlo.", "No estoy segura… ¿tú qué opinas?", "¿Por qué lo preguntas, $user?") to "pensativo"
             else -> listOf("Ya veo… cuéntame más.", "Interesante. ¿Y entonces qué pasó?", "Mmm, entiendo, $user.", "¿En serio? No me lo esperaba.") to "neutral"
         }
-        var text = flavor(arch, lines.pick(r), r)
+        val kind = intent(last)
+        var text = action(emotion, r) + " " + flavor(arch, lines.pick(r), r)
+        FOLLOW[kind]?.let { text += "\n\n" + action(if (emotion == "enojado") "enojado" else "neutral", r) + " " + it.pick(r) }
         catchphrases(c).takeIf { it.isNotEmpty() && r.nextInt(4) == 0 }?.let { text += " ${it.pick(r)}" }
         if (c.memories.isNotEmpty() && r.nextInt(6) == 0) text += " Por cierto… me acuerdo de que ${c.memories.pick(r).replaceFirstChar { it.lowercase() }}"
         return Message(false, text, emotion)
@@ -147,7 +177,7 @@ object Offline {
 
     // ---------- Isla ----------
 
-    private fun line(c: Character, text: String, emotion: String, r: Random) = Line(c.name, flavor(archetype(c), text, r).take(110), emotion)
+    private fun line(c: Character, text: String, emotion: String, r: Random) = Line(c.name, action(emotion, r) + " " + flavor(archetype(c), text, r), emotion)
 
     /** Escenas de la isla sin Gemini, según relaciones y hora. */
     fun scenes(residents: List<Character>, night: Boolean, r: Random = Random): List<Scene> =
